@@ -1,0 +1,22 @@
+# Screener
+
+Server component S5 (port 8705): decides when the market day is complete, screens the `universe` list with an owner-set, versioned, hashed profile (deterministic, no model), stores shared ideas with a frozen quantitative snapshot, grades every idea it stored, detects drops on `priority`, and serves it read-only. **Status 2026-12-04: scaffold; pure modules built (`events`, `profile`, `snapshot`).** Design: `~/FinnancialDaemon/Blueprints/docs/server/screener.md` (read it first; its pseudocode is normative for tests). Blueprint: `~/FinnancialDaemon/design.md` v2.0, section 4.6 S5. If a doc and the code disagree, the code wins and the doc gets fixed, except the Blueprint, which always wins: stop and report.
+
+Siblings (own repos, same conventions): DataFeeder, NewsFeeder, EventHub, Registrar, InfraSetup, under `~/FinnancialDaemon/`. The Screener reaches them over REST only and never imports them.
+
+## Layout
+`src/screener/`: `errors.py`, `clock.py`, `events.py` (the four event kinds and EventHub's payload rules), `profile.py` (validator and hash), `snapshot.py` (closed snapshot keys, derived fields, filters; pure). Later: `config`, `pgdb`, `store`, `api`, `auth`, `cli`, `daemon`, jobs. `tests/`: pytest, offline.
+
+## Rules (do not weaken without asking)
+- **Standalone:** import nothing from DataFeeder, NewsFeeder, EventHub, Analysts, Registrar or the trading system (a test enforces it); open no database but its own.
+- **No model, no user, no thesis:** deterministic code only; it knows no user, position, thesis or plan.
+- **No defaults for politics:** screening rules, thresholds, levels and schedules are the owner's, set only at the local CLI. With no active profile `run`, `grade` and `drop` do nothing and exit 4 saying so.
+- **Money and percent arithmetic in `Decimal`**, `ROUND_HALF_EVEN`; the profile validator rejects floats; event payloads hold strings, ints and bools only, at most 16 keys, strings at most 512 characters.
+- **Atomic runs:** a run that cannot read everything records `complete=false` and publishes nothing.
+- Secrets stay outside the repo; tokens only from mode-600 files, never in argv or logs; dependencies pinned, ask before adding one; every change ships with tests (failing first, no network).
+
+## Environment
+Python 3.12, always in `.venv`. Data lives outside the repo: `SCREENER_HOME` (default `$FINDAEMON_HOME/screener`, else `~/.screener`). Run tests with `.venv/bin/pytest`.
+
+## Working style
+Short, decision-oriented answers with a recommended option; say what was not verified. Do not commit or push unless asked.
