@@ -5,7 +5,7 @@ Server component S5 (port 8705): decides when the market day is complete, screen
 Siblings (own repos, same conventions): DataFeeder, NewsFeeder, EventHub, Registrar, InfraSetup, under `~/FinnancialDaemon/`. The Screener reaches them over REST only and never imports them.
 
 ## Layout
-`src/screener/`: `errors.py`, `clock.py`, `events.py` (the four event kinds and EventHub's payload rules), `profile.py` (validator and hash), `snapshot.py` (closed snapshot keys, derived fields, filters; pure). Later: `config`, `pgdb`, `store`, `api`, `auth`, `cli`, `daemon`, jobs. `tests/`: pytest, offline.
+`src/screener/`: `errors.py`, `clock.py`, `events.py` (the four event kinds and EventHub's payload rules), `profile.py` (validator and hash), `snapshot.py` (closed snapshot keys, derived fields, filters; pure). `config` (home, instance, ports 8705/8805, mode checks), `dbconfig` + `pgdb` (DSN from `secrets/pg.dsn`, job advisory locks), `schema` (DDL, append-only triggers), `settings`, `store` (profiles, activations, settings + history), `cli` (`profile`, `config`; `run|grade|drop` gate only, exit 4 without a profile). Later: `api`, `auth`, `daemon`, jobs. PG tests read `SCREENER_TEST_PG_DSN` (skip when unset). `tests/`: pytest, offline.
 
 ## Rules (do not weaken without asking)
 - **Standalone:** import nothing from DataFeeder, NewsFeeder, EventHub, Analysts, Registrar or the trading system (a test enforces it); open no database but its own.

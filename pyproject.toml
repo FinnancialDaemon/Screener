@@ -7,7 +7,7 @@ name = "screener"
 version = "0.1.0"
 description = "Screener (S5): end-of-day decision, deterministic screening, shared ideas, grading and drops for the Finn Server"
 requires-python = ">=3.12"
-dependencies = []
+dependencies = ["psycopg[binary]==3.3.8"]
 
 [project.optional-dependencies]
 test = ["pytest==9.1.1"]
