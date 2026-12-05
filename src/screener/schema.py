@@ -8,7 +8,7 @@ from __future__ import annotations
 SCHEMA_VERSION = 1
 APPEND_ONLY = ("profiles", "profile_activations", "settings_history", "ideas", "grades", "token_audit")
 TABLES = ("profiles", "profile_activations", "settings", "settings_history", "runs", "eod_marks", "ideas", "grades",
-          "drops", "outbox", "tokens", "token_audit", "ticker_requests", "schema_version")
+          "drops", "outbox", "outbox_counters", "tokens", "token_audit", "ticker_requests", "schema_version")
 LOCK_KEY = (0x53435245, 0x5343484D)       # serialises concurrent ensure_schema calls (transaction-scoped)
 
 DDL = """
@@ -110,6 +110,11 @@ CREATE TABLE IF NOT EXISTS outbox (
   payload   jsonb       NOT NULL,
   created_at timestamptz NOT NULL DEFAULT now(),
   UNIQUE (kind, ref, subject)
+);
+
+CREATE TABLE IF NOT EXISTS outbox_counters (
+  name text PRIMARY KEY,
+  n    bigint NOT NULL DEFAULT 0
 );
 
 CREATE TABLE IF NOT EXISTS tokens (id char(16) PRIMARY KEY, name text UNIQUE NOT NULL, scopes text NOT NULL,

@@ -75,6 +75,16 @@ class JobBusy(ScreenerError):
     code = "job_busy"
 
 
+class HubConfigError(ScreenerError):
+    """Bad EventHub url or token file (events stay queued)."""
+    code = "invalid_eventhub_config"
+
+
+class HubUnavailable(ScreenerError):
+    """EventHub unreachable or timed out."""
+    code = "eventhub_unavailable"
+
+
 # Exit codes of every command (screener.md section 2 and 10).
 EXIT_OK = 0          # done
 EXIT_FAILED = 1      # refused or failed

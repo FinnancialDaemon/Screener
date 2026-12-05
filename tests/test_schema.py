@@ -19,6 +19,7 @@ COLUMNS = {
     "grades": "seq idea_id horizon_days as_of_end return_pct benchmark_ticker benchmark_return_pct excess_pct mfe_pct mae_pct graded_at run_id",
     "drops": "ticker date level price prev_close change_bp quote_ts event_id run_id",
     "outbox": "id kind subject ref event_time payload created_at",
+    "outbox_counters": "name n",
     "tokens": "id name scopes secret_sha256 prev_sha256 prev_valid_until created_at expires_at revoked_at",
     "token_audit": "id at token_id action endpoint status",
     "ticker_requests": "symbol state reason first_requested_on count decided_on",

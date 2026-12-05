@@ -60,3 +60,105 @@ class MemoryStore:
             return False
         self.history.append((now, key, self.settings.pop(key), None, actor, reason))
         return True
+
+
+class MemoryJobStore(MemoryStore):
+    """MemoryStore plus the job-side operations (mirrors jobstore.PgJobMixin; the outbox is a list of event dicts)."""
+
+    def __init__(self):
+        super().__init__()
+        self.marks = {}               # as_of -> dict
+        self.runs = []                # dicts
+        self.ideas = []
+        self.outbox = []              # (id, event)
+        self.counters = {"rejected": 0, "capped": 0}
+        self._next = 1
+        self.locked = set()
+        self.lock_busy = False
+
+    def ensure_ready(self):
+        pass
+
+    def try_job_lock(self, kind):
+        if self.lock_busy:
+            return False
+        self.locked.add(kind)
+        return True
+
+    def release_job_lock(self, kind):
+        self.locked.discard(kind)
+
+    def _queue(self, e, cap):
+        from screener.outbox import check_event
+        check_event(e)
+        if len(self.outbox) >= cap:
+            self.counters["capped"] += 1
+            return False
+        if any((x["kind"], x["ref"], x["subject"]) == (e["kind"], e["ref"], e["subject"]) for _, x in self.outbox):
+            return False
+        self.outbox.append((self._next, e))
+        self._next += 1
+        return True
+
+    def outbox_next(self, limit):
+        return list(self.outbox[:limit])
+
+    def outbox_done(self, ids):
+        self.outbox = [r for r in self.outbox if r[0] not in set(ids)]
+
+    def outbox_reject(self, id, code):
+        self.outbox = [r for r in self.outbox if r[0] != id]
+        self.counters["rejected"] += 1
+
+    def outbox_counts(self):
+        return {"queued": len(self.outbox), **self.counters}
+
+    def eod_mark(self, as_of):
+        return self.marks.get(as_of)
+
+    def eod_latest(self):
+        return max(self.marks, default=None)
+
+    def set_eod_waiting(self, as_of, have, size, now):
+        if self.marks.get(as_of, {}).get("state") != "closed":
+            self.marks[as_of] = {"state": "waiting", "symbols_with_bar": have, "universe_size": size, "closed_at": None}
+
+    def mark_missed(self, dates, now):
+        for d in dates:
+            if self.marks.get(d, {"state": "waiting"})["state"] == "waiting":
+                self.marks[d] = {"state": "missed", "symbols_with_bar": 0, "universe_size": 0, "closed_at": None}
+
+    def close_eod(self, as_of, have, size, now, event, cap):
+        from screener.outbox import check_event
+        check_event(event)
+        if self.marks.get(as_of, {}).get("state") == "closed":
+            return False
+        self.marks[as_of] = {"state": "closed", "symbols_with_bar": have, "universe_size": size, "closed_at": now}
+        self._queue(event, cap)
+        return True
+
+    def has_complete_run(self, kind, profile_hash, as_of):
+        return any(r["kind"] == kind and r["profile_hash"] == profile_hash and r["as_of"] == as_of and r["complete"] for r in self.runs)
+
+    def begin_run(self, kind, profile_hash, as_of, started_at, bars_as_of, expected):
+        self.runs.append({"run_id": len(self.runs) + 1, "kind": kind, "profile_hash": profile_hash, "as_of": as_of,
+                          "started_at": started_at, "bars_as_of": bars_as_of, "symbols_expected": expected,
+                          "complete": False, "error": None, "skipped": [], "symbols_read": 0})
+        return len(self.runs)
+
+    def fail_run(self, run_id, error, now, skipped=()):
+        self.runs[run_id - 1].update(complete=False, error=error, skipped=list(skipped))
+
+    def complete_screen(self, run_id, ideas, symbols_read, skipped, now, cap):
+        from screener.outbox import check_event
+        for _, ev in ideas:
+            check_event(ev)
+        n = 0
+        for i, ev in ideas:
+            if any(x["idea_id"] == i["idea_id"] for x in self.ideas):
+                continue
+            self.ideas.append({**i, "run_id": run_id})
+            n += 1
+            self._queue(ev, cap)
+        self.runs[run_id - 1].update(complete=True, symbols_read=symbols_read, skipped=list(skipped), error=None)
+        return n

@@ -127,8 +127,12 @@ def _check_day(value, name):
 
 class FeederClient:
     def __init__(self, base_url: str, token_file, *, timeout_s: float = 10, retries: int = 3, backoff_s: float = 0.5,
-                 sleep=time.sleep):
+                 sleep=time.sleep, max_per_minute: int | None = None, monotonic=time.monotonic):
         self.base = check_base_url(base_url)
+        self.max_per_minute, self._mono = max_per_minute, monotonic
+        self._stamps: list = []         # monotonic times of calls in the last minute (pacing)
+        self.qualities: set = set()     # `quality` values of the answers since reset_trace()
+        self.refs: list = []            # request targets (path and query, no host, no token) since reset_trace()
         self._token = read_token(token_file)
         self.timeout_s, self.retries, self.backoff_s, self._sleep = timeout_s, retries, backoff_s, sleep
         parts = urlsplit(self.base)
@@ -140,6 +144,21 @@ class FeederClient:
 
     def __repr__(self):
         return f"FeederClient({self.base})"
+
+    def reset_trace(self) -> None:
+        self.qualities, self.refs = set(), []
+
+    def _pace(self) -> None:
+        """Keep under max_per_minute calls in any sliding minute (sleeps with the injected sleep)."""
+        if not self.max_per_minute:
+            return
+        now = self._mono()
+        self._stamps = [t for t in self._stamps if now - t < 60]
+        if len(self._stamps) >= self.max_per_minute:
+            self._sleep(60 - (now - self._stamps[0]))
+            now = self._mono()
+            self._stamps = [t for t in self._stamps if now - t < 60]
+        self._stamps.append(now)
 
     # ---- transport ----
     def _once(self, target: str):
@@ -162,6 +181,7 @@ class FeederClient:
         for attempt in range(self.retries + 1):
             if attempt:
                 self._sleep(self.backoff_s * 2 ** (attempt - 1))
+            self._pace()
             self.calls += 1
             try:
                 status, body = self._once(target)
@@ -188,6 +208,9 @@ class FeederClient:
                 raise FeederMalformed("DataFeeder answer is not valid JSON") from None
             if not isinstance(data, dict):
                 raise FeederMalformed("DataFeeder answer is not a JSON object")
+            if isinstance(data.get("quality"), str):
+                self.qualities.add(data["quality"])
+            self.refs.append(target)
             return data
         raise last
 

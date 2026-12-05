@@ -1,0 +1,136 @@
+"""The commands of the daemon and of tokens, wired into cli.py:
+
+  serve | start | stop | status
+  tokens|token create NAME [--scopes read[,request]] [--ttl 30d] [--file PATH] | list | revoke NAME
+
+A token secret is printed (or written to a new mode-600 --file) only by `create`; no command takes a secret as an argument.
+Tokens are created only here, at the local CLI. `rotate` and `audit` are not built.
+"""
+from __future__ import annotations
+
+import os
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+from . import daemon
+from .auth import AuthError, PgTokenRepo, TokenService, write_token_file
+from .errors import EXIT_FAILED, EXIT_OK
+
+START_WAIT_S = 10
+STOP_WAIT_S = 15
+DAEMON_CMDS = ("serve", "start", "stop", "status")
+TOKEN_CMDS = ("tokens", "token")
+
+
+def add_parsers(fs) -> None:
+    fs.add_parser("serve", help="run the REST daemon in the foreground (loopback)")
+    fs.add_parser("start", help="start the daemon in the background")
+    fs.add_parser("stop", help="stop the background daemon")
+    fs.add_parser("status", help="daemon state")
+    t = fs.add_parser("tokens", aliases=["token"], help="API tokens (created only here, at the local CLI)")
+    ts = t.add_subparsers(dest="tokens_cmd", required=True)
+    tc = ts.add_parser("create", help="create a token (shown once)")
+    tc.add_argument("name")
+    tc.add_argument("--scopes", default="read", help="comma list of read, request (default read)")
+    tc.add_argument("--ttl", help="for example 30d (default 30d, maximum 90d)")
+    tc.add_argument("--file", help="write the token to this new file (mode 600) instead of printing it")
+    ts.add_parser("list")
+    ts.add_parser("revoke").add_argument("name")
+
+
+def _start(instance, out) -> int:
+    pid = daemon.read_pid(instance)
+    if pid:
+        out(f"screener already runs (pid {pid})")
+        return EXIT_FAILED
+    instance.logs_dir.mkdir(parents=True, exist_ok=True)
+    argv = [sys.executable, "-m", "screener", "--home", str(instance.home), "--instance", instance.name,
+            "--port", str(instance.port), "serve"]
+    with open(instance.logfile, "ab") as log:
+        proc = subprocess.Popen(argv, stdout=log, stderr=log, stdin=subprocess.DEVNULL, start_new_session=True)
+    deadline = time.time() + START_WAIT_S
+    while time.time() < deadline:
+        if proc.poll() is not None:
+            out(f"error: screener exited at start (code {proc.returncode}); see {instance.logfile}")
+            return EXIT_FAILED
+        if daemon.health(instance.port):
+            out(f"screener up on 127.0.0.1:{instance.port} (pid {proc.pid})")
+            return EXIT_OK
+        time.sleep(0.2)
+    out(f"error: screener did not answer on port {instance.port} within {START_WAIT_S}s; see {instance.logfile}")
+    return EXIT_FAILED
+
+
+def _stop(instance, out) -> int:
+    pid = daemon.read_pid(instance)
+    if pid is None:
+        out("screener is not running")
+        return EXIT_OK
+    os.kill(pid, 15)
+    deadline = time.time() + STOP_WAIT_S
+    while time.time() < deadline:
+        if not daemon.pid_alive(pid):
+            instance.pidfile.unlink(missing_ok=True)
+            out("screener stopped")
+            return EXIT_OK
+        time.sleep(0.2)
+    out(f"error: pid {pid} did not stop within {STOP_WAIT_S}s")
+    return EXIT_FAILED
+
+
+def _status(instance, out) -> int:
+    pid = daemon.read_pid(instance)
+    if pid is None:
+        out("daemon: not running (screener start)")
+    else:
+        out(f"daemon: running (pid {pid}, port {instance.port}, health {'ok' if daemon.health(instance.port) else 'NOT ANSWERING'})")
+    return EXIT_OK
+
+
+def _tokens(args, instance, factory, clock, out) -> int:
+    cmd = args.tokens_cmd
+    path = None
+    if cmd == "create" and args.file:
+        path = Path(args.file).expanduser()
+        if os.path.lexists(path):
+            raise AuthError(f"{path} already exists; remove it first")
+    store = factory(instance, create=(cmd != "list"))
+    try:
+        svc = TokenService(getattr(store, "token_repo", None) or PgTokenRepo(store.conn), clock)
+        if cmd == "create":
+            token_id, token = svc.create(args.name, args.scopes, args.ttl)
+            if path:
+                try:
+                    path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+                    write_token_file(path, token)
+                except OSError:
+                    svc.revoke(token_id)            # a token nobody holds must not stay active
+                    raise AuthError(f"cannot write the token file {path}; the token was revoked") from None
+                out(f"token {args.name} written to {path} (mode 600); it is not shown")
+            else:
+                out(token)
+                out("this is the only time the token is shown; give it to its holder as a Bearer token")
+        elif cmd == "list":
+            now = clock.now()
+            for t in svc.list():
+                out(f"{t.name:20} {t.id} {t.status(now):8} scopes={','.join(t.scopes)} expires={t.expires_at:%Y-%m-%d}")
+        else:
+            out(f"revoked {svc.revoke(args.name)}")
+    finally:
+        store.close()
+    return EXIT_OK
+
+
+def dispatch(args, instance, *, out, clock, factory) -> int:
+    """Run a daemon or token command. Errors are raised as ScreenerError for cli.run to report."""
+    if args.cmd == "serve":
+        return daemon.run_with_pidfile(instance, None)
+    if args.cmd == "start":
+        return _start(instance, out)
+    if args.cmd == "stop":
+        return _stop(instance, out)
+    if args.cmd == "status":
+        return _status(instance, out)
+    return _tokens(args, instance, factory, clock, out)

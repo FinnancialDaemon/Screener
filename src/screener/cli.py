@@ -19,7 +19,7 @@ import sys
 import time
 from pathlib import Path
 
-from . import config, settings
+from . import config, jobs_cmd, serve_cmds, settings
 from .clock import SystemClock
 from .errors import (EXIT_FAILED, EXIT_NO_POLICY, EXIT_OK, EXIT_UNAVAILABLE, EXIT_USAGE, ConfigError, DatabaseError,
                      ProfileError, ScreenerError)
@@ -78,8 +78,10 @@ def build_parser() -> argparse.ArgumentParser:
     cun.add_argument("key")
     cun.add_argument("--reason")
     cs.add_parser("show")
-    for job in ("run", "grade", "drop"):
+    jobs_cmd.add_run_parser(fs)
+    for job in ("grade", "drop"):
         fs.add_parser(job, help=f"the {job} job (needs an active profile; not built yet)")
+    serve_cmds.add_parsers(fs)
     return p
 
 
@@ -214,6 +216,8 @@ def _job(args, factory, instance, clock, out) -> int:
     store = factory(instance, create=False)         # never writes: no schema is created
     try:
         active = store.active_profile()
+        if active is not None and args.cmd == "run":
+            return jobs_cmd.run_cmd(args, store, active, clock, out)
     finally:
         store.close()
     if active is None:
@@ -229,6 +233,8 @@ def run(args, instance, *, out, clock, factory) -> int:
             return _profile(args, factory, instance, clock, out)
         if args.cmd == "config":
             return _config(args, factory, instance, clock, out)
+        if args.cmd in serve_cmds.DAEMON_CMDS or args.cmd in serve_cmds.TOKEN_CMDS:
+            return serve_cmds.dispatch(args, instance, out=out, clock=clock, factory=factory)
         return _job(args, factory, instance, clock, out)
     except DatabaseError as e:
         out(f"error: {e.code}")
