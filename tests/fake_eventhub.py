@@ -27,6 +27,10 @@ class FakeHub:
                 evs = json.loads(raw)["events"]
                 outer.requests.append(evs)
                 status = outer.statuses.pop(0) if outer.statuses else outer.status
+                # the real EventHub (store._validate_fact) refuses a whole batch holding any field beyond these five:
+                # the source is bound to the token, never sent in the fact
+                if any(set(e) - {"kind", "subject", "ref", "event_time", "payload"} for e in evs):
+                    status = 422
                 if status == 200 and any(e["ref"] in outer.bad_refs for e in evs):
                     status = 422
                 dup = 0

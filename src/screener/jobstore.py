@@ -48,7 +48,7 @@ class PgJobMixin:
     def outbox_next(self, limit: int) -> list[tuple[int, dict]]:
         rows = self.conn.execute("SELECT id, kind, subject, ref, event_time, payload FROM outbox ORDER BY id LIMIT %s",
                                  (limit,)).fetchall()
-        return [(i, {"kind": k, "source": "screener", "subject": s, "ref": r,
+        return [(i, {"kind": k, "subject": s, "ref": r,
                      "event_time": _iso(t.astimezone(timezone.utc)), "payload": p}) for i, k, s, r, t, p in rows]
 
     def outbox_done(self, ids: list[int]) -> None:

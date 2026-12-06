@@ -10,7 +10,8 @@ from datetime import datetime
 
 from .errors import EventError
 
-SOURCE = "screener"
+SOURCE = "screener"                  # bound to the EventHub publish token, never sent in a fact
+FACT_FIELDS = frozenset({"kind", "subject", "ref", "event_time", "payload"})
 MAX_KEYS = 16
 MAX_STR = 512
 SUBJECT_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._=^/:-]{0,63}\Z")
@@ -37,8 +38,9 @@ def _iso(t: datetime) -> str:
 
 
 def _event(kind: str, subject: str, ref: str, t: datetime, payload: dict) -> dict:
-    return {"kind": kind, "source": SOURCE, "subject": subject, "ref": ref,
-            "event_time": _iso(t), "payload": payload}
+    # No `source` field: EventHub binds the source to the publish token and refuses a whole batch holding any field beyond
+    # kind, subject, ref, event_time, payload (store._validate_fact).
+    return {"kind": kind, "subject": subject, "ref": ref, "event_time": _iso(t), "payload": payload}
 
 
 def eod_closed(as_of: str, symbols_with_bar: int, universe_size: int, closed_at: datetime) -> dict:
@@ -71,6 +73,8 @@ def validate(e: dict) -> None:
     kind = e.get("kind")
     if kind not in KEYS:
         raise EventError("unknown kind")
+    if set(e) - FACT_FIELDS:
+        raise EventError("unknown fact field")
     subject = e.get("subject", "")
     if subject != "" and not SUBJECT_RE.match(subject):
         raise EventError("bad subject")

@@ -94,3 +94,17 @@ def test_unknown_kind_refused():
 def test_bool_allowed_as_a_value_but_not_a_float():
     assert events.value_ok(True) and events.value_ok(3) and events.value_ok("s")
     assert not events.value_ok(1.0)
+
+
+def test_a_fact_has_exactly_the_five_fields_eventhub_accepts():
+    """EventHub refuses a whole batch holding any other field (store._validate_fact); `source` comes from the token."""
+    from datetime import datetime, timezone
+    t = datetime(2026, 12, 1, 22, 30, tzinfo=timezone.utc)
+    facts = [events.eod_closed("2026-12-01", 95, 100, t), events.idea_published("i_" + "a" * 16, "AAA", "SWING", "s", "STOCK", "p@1", t),
+             events.idea_graded("i_" + "a" * 16, "AAA", 5, 12, t),
+             events.price_drop("2026-12-01", "AAA", "9.5", "10", -500, 500, "2026-12-01T10:00:00", t)]
+    for f in facts:
+        assert set(f) == {"kind", "subject", "ref", "event_time", "payload"}
+        events.validate(f)
+        with pytest.raises(EventError):
+            events.validate({**f, "source": "screener"})
