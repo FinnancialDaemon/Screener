@@ -1,10 +1,10 @@
 """The commands of the daemon and of tokens, wired into cli.py:
 
   serve | start | stop | status
-  tokens|token create NAME [--scopes read[,request]] [--ttl 30d] [--file PATH] | list | revoke NAME
+  tokens|token create NAME [--scopes read[,request]] [--ttl 30d] [--file PATH] | list | revoke NAME | rotate NAME [--grace 1h] | audit [--failed] [--limit N]
 
-A token secret is printed (or written to a new mode-600 --file) only by `create`; no command takes a secret as an argument.
-Tokens are created only here, at the local CLI. `rotate` and `audit` are not built.
+A token secret is printed (or written to a new mode-600 --file) only by `create` and `rotate`; no command takes a secret as an argument.
+Tokens are created only here, at the local CLI. `rotate` and `audit` follow the feeders' tools.
 """
 from __future__ import annotations
 
@@ -38,6 +38,12 @@ def add_parsers(fs) -> None:
     tc.add_argument("--file", help="write the token to this new file (mode 600) instead of printing it")
     ts.add_parser("list")
     ts.add_parser("revoke").add_argument("name")
+    tr = ts.add_parser("rotate", help="new secret for a token (shown once); the old one lives on for --grace (at most 1d)")
+    tr.add_argument("name")
+    tr.add_argument("--grace", help="for example 1h (default none, maximum 1d)")
+    ta = ts.add_parser("audit", help="token audit rows: endpoint templates and statuses, never a secret")
+    ta.add_argument("--failed", action="store_true", help="refusals only")
+    ta.add_argument("--limit", type=int, help="the newest N rows")
 
 
 def _start(instance, out) -> int:
@@ -145,6 +151,15 @@ def _tokens(args, instance, factory, clock, out) -> int:
             else:
                 out(token)
                 out("this is the only time the token is shown; give it to its holder as a Bearer token")
+        elif cmd == "rotate":
+            _, token = svc.rotate(args.name, args.grace)
+            out(token)
+            out("this is the only time the token is shown; redirect it to the holder's file (the old secret ends after the grace)")
+        elif cmd == "audit":
+            if args.limit is not None and args.limit < 1:
+                raise AuthError("--limit must be 1 or more")
+            for at, tid, action, endpoint, status in svc.audit(args.failed, args.limit):
+                out(f"{at:%Y-%m-%dT%H:%M:%SZ} {tid or '-':16} {action:14} {endpoint or '-'} {status if status is not None else '-'}")
         elif cmd == "list":
             now = clock.now()
             for t in svc.list():

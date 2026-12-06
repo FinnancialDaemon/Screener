@@ -27,6 +27,7 @@ PREFIX = "sc"
 SCOPES = frozenset({"read", "request"})
 DAY = timedelta(days=1)
 MAX_TTL, DEFAULT_TTL = 90 * DAY, 30 * DAY          # screener.md section 2 (copied from the feeders)
+MAX_GRACE = DAY                                    # rotation grace: at most one day (same in all three sibling stores)
 NAME_RE = re.compile(r"^[a-z0-9][a-z0-9_.-]{0,39}\Z")
 ID_RE = re.compile(r"^[0-9a-f]{16}\Z")
 SECRET_RE = re.compile(r"^[0-9a-f]{64}\Z")
@@ -70,6 +71,9 @@ class TokenRepo(Protocol):
     def set_revoked(self, token_id: str, at: datetime) -> None: ...
     def list(self) -> list[TokenRow]: ...
     def add_audit(self, at: datetime, token_id: str | None, action: str, endpoint: str | None, status: int | None) -> None: ...
+    def set_rotated(self, token_id: str, secret_sha256: str, prev_sha256: str | None, prev_valid_until: datetime | None,
+                    expires_at: datetime) -> None: ...
+    def audit_rows(self, failed_only: bool, limit: int | None) -> list: ...      # (at, token_id, action, endpoint, status), oldest first
 
 
 def parse_ttl(text) -> timedelta:
@@ -182,6 +186,29 @@ class TokenService:
     def list(self) -> list[TokenRow]:
         return self.repo.list()
 
+    def rotate(self, selector: str, grace=None) -> tuple[str, str]:
+        """(id, new token string): a new secret for the same id, scopes and lifetime (expiry restarts from now). The old secret
+        stays valid for `grace` (none by default, at most one day). The string is shown once and never stored."""
+        row = self.repo.find(selector)
+        if row is None:
+            raise AuthError("no such token")
+        if row.revoked_at is not None:
+            raise AuthError("token is revoked")
+        g = timedelta(0) if grace is None else parse_ttl(grace) if not isinstance(grace, timedelta) else grace
+        if g > MAX_GRACE:
+            raise AuthError("grace too long: the maximum is 1 day")
+        now = self._now()
+        secret = secrets.token_hex(32)
+        with self.repo.atomic():
+            self.repo.set_rotated(row.id, _sha(secret), row.secret_sha256 if g > timedelta(0) else None,
+                                  now + g if g > timedelta(0) else None, now + (row.expires_at - row.created_at))
+            self.repo.add_audit(now, row.id, "rotate", None, None)
+        return row.id, f"{PREFIX}_{row.id}_{secret}"
+
+    def audit(self, failed_only: bool = False, limit: int | None = None) -> list:
+        """Audit rows (at, token_id, action, endpoint, status), oldest first. `failed_only`: refusals and statuses of 400 or more."""
+        return self.repo.audit_rows(failed_only, limit)
+
     def revoke(self, selector: str) -> str:
         row = self.repo.find(selector)
         if row is None:
@@ -234,6 +261,16 @@ class PgTokenRepo:
 
     def list(self):
         return [self._row(r) for r in self.conn.execute(f"SELECT {self._COLS} FROM tokens ORDER BY created_at, name")]
+
+    def set_rotated(self, token_id, secret_sha256, prev_sha256, prev_valid_until, expires_at):
+        self.conn.execute("UPDATE tokens SET secret_sha256 = %s, prev_sha256 = %s, prev_valid_until = %s, expires_at = %s "
+                          "WHERE id = %s", (secret_sha256, prev_sha256, prev_valid_until, expires_at, token_id))
+
+    def audit_rows(self, failed_only, limit):
+        where = "WHERE action LIKE 'denied%%' OR status >= 400" if failed_only else ""
+        rows = self.conn.execute(f"SELECT at, token_id, action, endpoint, status FROM (SELECT * FROM token_audit {where} "
+                                 "ORDER BY id DESC LIMIT %s) t ORDER BY id", (limit,)).fetchall()
+        return rows
 
     def add_audit(self, at, token_id, action, endpoint, status):
         self.conn.execute("INSERT INTO token_audit (at, token_id, action, endpoint, status) VALUES (%s,%s,%s,%s,%s)",

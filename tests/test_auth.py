@@ -112,3 +112,47 @@ def test_pg_audit_is_append_only_and_tokens_are_hashed_in_the_table(pg):
         pg.execute("UPDATE token_audit SET status = 1")
     with pytest.raises(psycopg.Error):
         pg.execute("DELETE FROM token_audit")
+
+
+def test_rotate_keeps_id_scopes_and_lifetime_and_honours_the_grace(env):
+    svc, clock, repo, conn = env
+    tid, old = svc.create("a", "read,request", "10d")
+    clock.set(T0 + timedelta(days=2))
+    rid, new = svc.rotate("a", "1h")
+    assert rid == tid and new != old and new.startswith(f"sc_{tid}_")
+    assert svc.verify(new, "request").expires_at == T0 + timedelta(days=12)           # lifetime restarts from now
+    assert svc.verify(old, "read").id == tid                                          # inside the grace
+    clock.set(T0 + timedelta(days=2, hours=1))
+    with pytest.raises(AuthError, match="invalid"):
+        svc.verify(old, "read")
+    assert svc.verify(new, "read")
+    _, newer = svc.rotate("a")                                                         # no grace: the old secret dies at once
+    with pytest.raises(AuthError):
+        svc.verify(new, "read")
+    assert svc.verify(newer, "read")
+    assert "rotate" in [a[1] for a in _audit_rows(repo, conn)]
+    assert all(newer.split("_")[2] not in str(a) and old.split("_")[2] not in str(a) for a in _audit_rows(repo, conn))
+
+
+def test_rotate_rules(env):
+    svc, *_ = env
+    svc.create("a", "read")
+    for grace in ("25h", "2d"):
+        with pytest.raises(AuthError, match="grace"):
+            svc.rotate("a", grace)
+    with pytest.raises(AuthError):
+        svc.rotate("nope")
+    svc.revoke("a")
+    with pytest.raises(AuthError, match="revoked"):
+        svc.rotate("a")
+
+
+def test_audit_lists_rows_and_failed_only(env):
+    svc, clock, repo, conn = env
+    tid, token = svc.create("a", "read")
+    with pytest.raises(AuthError):
+        svc.verify(token, "request")
+    svc.audit_call(tid, "GET /v1/ideas", 200)
+    allrows, failed = svc.audit(), svc.audit(failed_only=True)
+    assert [r[2] for r in allrows] == ["create", "denied_scope", "call"]
+    assert [r[2] for r in failed] == ["denied_scope"] and len(svc.audit(limit=2)) == 2

@@ -22,7 +22,19 @@ class MemTokenRepo:
         self.rows[i] = replace(self.rows[i], revoked_at=at)
 
     def list(self): return sorted(self.rows.values(), key=lambda r: (r.created_at, r.name))
-    def add_audit(self, at, token_id, action, endpoint, status): self.audit.append((token_id, action, endpoint, status))
+    def add_audit(self, at, token_id, action, endpoint, status):
+        self.audit.append((token_id, action, endpoint, status))
+        self.audit_at = getattr(self, "audit_at", []) + [at]
+
+    def set_rotated(self, token_id, secret_sha256, prev_sha256, prev_valid_until, expires_at):
+        from dataclasses import replace
+        self.rows[token_id] = replace(self.rows[token_id], secret_sha256=secret_sha256, prev_sha256=prev_sha256,
+                                      prev_valid_until=prev_valid_until, expires_at=expires_at)
+
+    def audit_rows(self, failed_only, limit):
+        rows = [(at, *a) for at, a in zip(getattr(self, "audit_at", []), self.audit)]
+        rows = [r for r in rows if not failed_only or r[2].startswith("denied") or (r[4] or 0) >= 400]
+        return rows[-limit:] if limit else rows
 
 
 T0 = datetime(2026, 12, 5, 12, 0, tzinfo=timezone.utc)

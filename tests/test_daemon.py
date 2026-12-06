@@ -116,3 +116,19 @@ def test_daemon_serves_against_postgres_and_stops(pg, tmp_path):
         t.join(10)
     assert box["code"] == 0 and not inst.pidfile.exists()
     assert not any("sc_" in line or "host=" in line for line in out)
+
+
+def test_token_rotate_and_audit_cli(tmp_path):
+    h = Harness(tmp_path)
+    h.run("tokens", "create", "desk")
+    old = h.out[0]
+    h.out.clear()
+    assert h.run("tokens", "rotate", "desk", "--grace", "1h") == 0
+    new = h.out[0]
+    assert new.startswith("sc_") and new != old and "only time" in h.out[1]
+    assert h.run("tokens", "rotate", "desk", "--grace", "2d") == 1
+    assert h.run("tokens", "rotate", "nope") == 1
+    h.out.clear()
+    assert h.run("tokens", "audit") == 0 and any("rotate" in line for line in h.out)
+    assert all(old.split("_")[2] not in line and new.split("_")[2] not in line for line in h.out)
+    assert h.run("tokens", "audit", "--failed", "--limit", "5") == 0
