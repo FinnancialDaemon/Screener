@@ -18,12 +18,12 @@ def good():
         "snapshot": {"ema_fast": 20, "ema_slow": 50, "atr_window": 15, "adv_window": 20, "relvol_window": 20,
                      "holidays": ["2026-12-25"]},
         "pipelines": {
-            "swing": {"enabled": True, "horizons": [5, 10, 15], "strategies": [{
+            "swing": {"enabled": True, "universe_list": "universe", "horizons": [5, 10, 15], "strategies": [{
                 "name": "pullback_uptrend", "asset_class": "STOCK", "direction": "long",
                 "filters": [{"field": "avg_dollar_volume", "op": ">=", "value": "20000000"},
                             {"field": "earnings_within_15_sessions", "op": "==", "value": False}],
                 "rank_by": {"field": "rel_volume", "order": "desc"}, "max_ideas": 10}]},
-            "longterm": {"enabled": False, "horizons": [30, 90, 180, 365], "strategies": []},
+            "longterm": {"enabled": False, "universe_list": "etfs", "horizons": [30, 90, 180, 365], "strategies": []},
         },
         "grade": {"benchmarks": {"STOCK": "SPY", "ETF": "SPY"}, "split_tolerance_bp": 50, "max_wait_sessions": 5},
         "drop": {"levels_bp": [300, 500, 1000], "window": {"tz": "America/New_York", "open": "09:30", "close": "16:15"},
@@ -135,3 +135,15 @@ def test_hash_changes_with_the_body_and_ignores_version():
     q = good()
     q["drop"]["levels_bp"] = [300, 500, 1200]
     assert pf.profile_hash(p) != pf.profile_hash(q)
+
+
+def test_each_pipeline_names_its_list_and_the_name_is_checked():
+    p = good()
+    del p["pipelines"]["swing"]["universe_list"]
+    with pytest.raises(ProfileError, match="universe_list"):
+        pf.validate(p, BENCH)
+    for bad in ("", "has space", "a/b", 5, "x" * 65):
+        p = good()
+        p["pipelines"]["swing"]["universe_list"] = bad
+        with pytest.raises(ProfileError, match="universe_list"):
+            pf.validate(p, BENCH)

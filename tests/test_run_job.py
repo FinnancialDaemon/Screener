@@ -280,3 +280,46 @@ def test_allow_reprofile_flag_reaches_the_job_from_the_cli(tmp_path):
         e.store.activate(e.profile.hash, T0)
         assert go(e, "run") == 1
         assert go(e, "run", "--allow-reprofile") == 0
+
+
+# ---- GAP-19: each pipeline screens its own list, and only that list fixes the asset class ---------------------------------
+def _two_pipelines(e, etfs=("S098", "S099")):
+    from screener.profile import profile_hash
+    from screener.store import ProfileRow
+    body = copy.deepcopy(e.profile.body)
+    e.df.lists["stocks"] = [s for s in e.syms if s not in etfs]
+    e.df.lists["etfs"] = list(etfs)
+    swing, long_ = body["pipelines"]["swing"], body["pipelines"]["longterm"]
+    swing["universe_list"] = "stocks"
+    long_.update({"enabled": True, "universe_list": "etfs", "strategies": [{
+        "name": "etf_liquid", "asset_class": "ETF", "direction": "long",
+        "filters": [{"field": "avg_dollar_volume", "op": ">=", "value": "1000000"}],
+        "rank_by": {"field": "rel_volume", "order": "desc"}, "max_ideas": 5}]})
+    e.profile = ProfileRow("swing_a", 3, profile_hash(body), body, T0, True)
+
+
+def test_pipelines_screen_only_their_own_list(tmp_path):
+    with Env(tmp_path) as e:
+        _two_pipelines(e)
+        assert e.run() == 0
+        by = {(i["ticker"], i["asset_class"], i["horizon_class"], i["strategy"]) for i in e.store.ideas}
+        assert by == {("S097", "STOCK", "SWING", "liquid"), ("S096", "STOCK", "SWING", "liquid"),
+                      ("S095", "STOCK", "SWING", "liquid"), ("S099", "ETF", "LONG_TERM", "etf_liquid"),
+                      ("S098", "ETF", "LONG_TERM", "etf_liquid")}
+
+
+def test_pipeline_list_outside_the_universe_is_refused_and_missing_list_is_recorded(tmp_path):
+    with Env(tmp_path) as e:
+        _two_pipelines(e, etfs=("S098", "NOTINUNIVERSE"))
+        assert e.run() == 1 and e.store.runs[-1]["error"] == "profile_invalid" and e.store.ideas == []
+    with Env(tmp_path) as e:
+        _two_pipelines(e)
+        del e.df.lists["etfs"]
+        assert e.run() == 1 and e.store.runs[-1]["error"] == "list_missing" and e.store.ideas == []
+
+
+def test_profile_without_a_list_name_is_refused_with_exit_4_and_says_what_is_missing(tmp_path):
+    with Env(tmp_path) as e:
+        del e.profile.body["pipelines"]["swing"]["universe_list"]
+        assert e.run() == 4 and "pipelines.swing.universe_list" in e.text()
+        assert e.store.runs == [] and e.store.ideas == [] and e.feed.requests == []

@@ -11,6 +11,7 @@ from .snapshot import BOOL_FIELDS, NUMERIC_FIELDS, OPS
 NAME_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_.-]{0,39}\Z")
 HHMM_RE = re.compile(r"^([01][0-9]|2[0-3]):[0-5][0-9]\Z")
 DEC_RE = re.compile(r"^-?[0-9]+(\.[0-9]+)?\Z")
+LIST_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}\Z")
 DATE_RE = re.compile(r"^[0-9]{4}-[0-9]{2}-[0-9]{2}\Z")
 SNAPSHOT_FIXED = {"ema_fast": 20, "ema_slow": 50, "atr_window": 15, "adv_window": 20, "relvol_window": 20}
 PIPELINES = {"swing": ("STOCK", 15), "longterm": ("ETF", None)}
@@ -88,7 +89,9 @@ def validate(body: dict, benchmarks) -> None:
     _keys(p, (), tuple(PIPELINES), "pipelines")
     for name, pipe in p.items():
         cls, cap = PIPELINES[name]
-        _keys(pipe, ("enabled", "horizons", "strategies"), path=f"pipelines.{name}")
+        _keys(pipe, ("enabled", "universe_list", "horizons", "strategies"), path=f"pipelines.{name}")
+        if not isinstance(pipe["universe_list"], str) or not LIST_RE.match(pipe["universe_list"]):
+            _fail(f"pipelines.{name}.universe_list: the name of a DataFeeder list (letters, digits, _ or -, at most 64)")
         if not isinstance(pipe["enabled"], bool):
             _fail(f"pipelines.{name}.enabled: a boolean")
         hz = pipe["horizons"]

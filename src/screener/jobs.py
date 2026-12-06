@@ -15,7 +15,7 @@ from decimal import Decimal
 from zoneinfo import ZoneInfo
 
 from . import events, outbox, snapshot
-from .errors import (EXIT_FAILED, EXIT_OK, EXIT_UNAVAILABLE, DatabaseError, FeederError, FeederNotFound, ScreenerError)
+from .errors import (EXIT_FAILED, EXIT_NO_POLICY, EXIT_OK, EXIT_UNAVAILABLE, DatabaseError, FeederError, FeederNotFound, ScreenerError)
 
 NY = ZoneInfo("America/New_York")
 EARNINGS_DAYS = 40                    # calendar window ahead of D (spec W = 40, route maximum 93)
@@ -62,11 +62,13 @@ def _rank_key(order: str, value):
     return (value is None, 0 if value is None else (-value if order == "desc" else value))
 
 
-def screen_candidates(profile_body: dict, as_of: date, universe, bars: dict, next_earn: dict, bars_as_of: str,
+def screen_candidates(profile_body: dict, as_of: date, pipeline_lists: dict, bars: dict, next_earn: dict, bars_as_of: str,
                       quality: str, refs: list):
-    """Pure. Returns (kept, skipped) with kept = [(pipeline, strategy, symbol, snapshot, close_bar)] after filters, ranking
-    and max_ideas, in strategy order."""
+    """Pure. `pipeline_lists` maps each enabled pipeline to the symbols of its own list; a strategy only ever sees its own
+    pipeline's symbols, so the pipeline (not the symbol) fixes the asset class. Returns (kept, skipped) with
+    kept = [(pipeline, strategy, symbol, snapshot, close_bar)] after filters, ranking and max_ideas, in strategy order."""
     p = profile_body
+    universe = list(dict.fromkeys(s for syms in pipeline_lists.values() for s in syms))
     min_bars = p["eod"]["min_bars"]
     holidays = p["snapshot"].get("holidays", [])
     strategies = [(name, st) for name, pipe in p["pipelines"].items() if pipe["enabled"] for st in pipe["strategies"]]
@@ -90,7 +92,7 @@ def screen_candidates(profile_body: dict, as_of: date, universe, bars: dict, nex
             continue
         values = {**snap, **snapshot.derive(snap, as_of, holidays)}
         for pname, st in strategies:
-            if all(snapshot.passes(f, values) for f in st["filters"]):
+            if sym in pipeline_lists.get(pname, ()) and all(snapshot.passes(f, values) for f in st["filters"]):
                 cands.setdefault((pname, st["name"]), []).append((sym, snap, values, b[-1]))
     kept = []
     for pname, st in strategies:
@@ -200,7 +202,18 @@ def _steps(r, feeder, hub, out, cap, override, allow_reprofile=False) -> int:
     store, P, clock, T0, dry = r.store, r.P, r.clock, r.T0, r.dry
     body = P.body
     today = T0.astimezone(NY).date()
+    unnamed = [f"pipelines.{n}.universe_list" for n, pipe in body["pipelines"].items()
+               if pipe["enabled"] and "universe_list" not in pipe]
+    if unnamed:
+        out("run did nothing: the active profile does not name the list each pipeline screens: " + ", ".join(unnamed)
+            + " (set a new profile version with that key, then: screener profile use REF)")
+        return EXIT_NO_POLICY
     universe, benchmarks = _list(feeder, "universe"), _list(feeder, "benchmarks")
+    pipeline_lists = {n: _list(feeder, pipe["universe_list"]) for n, pipe in body["pipelines"].items()
+                      if pipe["enabled"] and pipe["strategies"]}
+    members = set(universe)
+    if any(s not in members for syms in pipeline_lists.values() for s in syms):
+        raise _Stop("profile_invalid", EXIT_FAILED)             # completeness is judged on `universe`: a pipeline list must sit inside it
     bench = body["eod"]["benchmark"]
     if bench not in benchmarks or any(b not in benchmarks for b in body["grade"]["benchmarks"].values()):
         raise _Stop("profile_invalid", EXIT_FAILED)
@@ -275,7 +288,7 @@ def _steps(r, feeder, hub, out, cap, override, allow_reprofile=False) -> int:
                 next_earn[it["symbol"]] = d
     refs = feeder.refs[:8]
     quality = worst_quality(feeder.qualities)
-    kept, skipped = screen_candidates(body, D, universe, bars, next_earn, bars_as_of, quality, refs)
+    kept, skipped = screen_candidates(body, D, pipeline_lists, bars, next_earn, bars_as_of, quality, refs)
     read = sum(1 for s in symbols if bars.get(s))
     if dry:
         out(f"dry run {D}: {len(kept)} candidate(s), {len(skipped)} skipped; nothing written")

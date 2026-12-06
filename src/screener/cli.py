@@ -39,11 +39,11 @@ EXAMPLE_PROFILE = {
     "snapshot": {"ema_fast": 20, "ema_slow": 50, "atr_window": 15, "adv_window": 20, "relvol_window": 20,
                  "holidays": ["2026-12-25"]},
     "pipelines": {
-        "swing": {"enabled": True, "horizons": [5, 10, 15], "strategies": [{
+        "swing": {"enabled": True, "universe_list": "universe", "horizons": [5, 10, 15], "strategies": [{
             "name": "example_strategy", "asset_class": "STOCK", "direction": "long",
             "filters": [{"field": "avg_dollar_volume", "op": ">=", "value": "20000000"}],
             "rank_by": {"field": "rel_volume", "order": "desc"}, "max_ideas": 10}]},
-        "longterm": {"enabled": False, "horizons": [30, 90, 180, 365], "strategies": []},
+        "longterm": {"enabled": False, "universe_list": "universe", "horizons": [30, 90, 180, 365], "strategies": []},
     },
     "grade": {"benchmarks": {"STOCK": "SPY", "ETF": "SPY"}, "split_tolerance_bp": 50, "max_wait_sessions": 5},
     "drop": {"levels_bp": [300, 500, 1000], "window": {"tz": "America/New_York", "open": "09:30", "close": "16:15"},
