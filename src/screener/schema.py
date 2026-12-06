@@ -153,8 +153,14 @@ def trigger_ddl(table: str) -> str:
             f"FOR EACH ROW EXECUTE FUNCTION screener_append_only();")
 
 
+def truncate_trigger_ddl(table: str) -> str:
+    """TRUNCATE does not fire row triggers, so each append-only table also gets a statement-level one."""
+    return (f"CREATE OR REPLACE TRIGGER {trigger_name(table)}_truncate BEFORE TRUNCATE ON {table} "
+            f"FOR EACH STATEMENT EXECUTE FUNCTION screener_append_only();")
+
+
 def full_sql() -> str:
-    return DDL + TRIGGER_FUNCTION + "\n".join(trigger_ddl(t) for t in APPEND_ONLY)
+    return DDL + TRIGGER_FUNCTION + "\n".join(trigger_ddl(t) + "\n" + truncate_trigger_ddl(t) for t in APPEND_ONLY)
 
 
 def ensure_schema(conn) -> None:

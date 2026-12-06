@@ -119,3 +119,16 @@ def test_ideas_and_grades_append_only(pg):
     with pytest.raises(psycopg.Error, match="append-only"):
         pg.execute("UPDATE ideas SET ticker = 'BBB'")
     pg.execute("UPDATE runs SET complete = true, finished_at = now()")      # runs are not append-only
+
+
+def test_append_only_refuses_truncate(pg):
+    """TRUNCATE skips row triggers: every append-only table needs a statement-level trigger too."""
+    import psycopg
+    schema.ensure_schema(pg)
+    pg.execute("INSERT INTO settings_history (at, key, new, actor) VALUES (now(), 'k', 'v', 'user:cli')")
+    pg.execute("INSERT INTO token_audit (at, action) VALUES (now(), 'x')")
+    for table in schema.APPEND_ONLY:
+        with pytest.raises(psycopg.Error, match="append-only"):
+            pg.execute(f"TRUNCATE {table} CASCADE")
+    assert pg.execute("SELECT count(*) FROM token_audit").fetchone()[0] == 1
+    assert pg.execute("SELECT count(*) FROM settings_history").fetchone()[0] == 1
