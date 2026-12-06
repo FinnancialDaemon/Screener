@@ -1,0 +1,10 @@
+# Pinned for Screener (flat pip freeze, exact pins; same versions as the sibling projects).
+# Install: pip install -r requirements.lock && pip install -e .   (./install.sh does both)
+iniconfig==2.3.1
+packaging==26.3
+pluggy==1.7.0
+psycopg==3.3.8
+psycopg-binary==3.3.8
+Pygments==2.21.0
+pytest==9.1.1
+typing_extensions==4.16.0

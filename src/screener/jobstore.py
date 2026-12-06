@@ -141,3 +141,62 @@ class PgJobMixin:
             self.conn.execute("UPDATE runs SET complete = true, finished_at = %s, symbols_read = %s, skipped = %s, error = NULL "
                               "WHERE run_id = %s", (now, symbols_read, Jsonb(list(skipped)), run_id))
         return n
+
+    # ---- grade ----
+    def grading_candidates(self) -> list[dict]:
+        """Every stored idea with the set of horizons already graded (ideas are append-only, so this read is stable)."""
+        rows = self.conn.execute(
+            "SELECT i.idea_id, i.as_of, i.ticker, i.asset_class, i.horizon_class, i.reference_price, i.created_at, "
+            "coalesce(array_agg(g.horizon_days) FILTER (WHERE g.horizon_days IS NOT NULL), '{}') "
+            "FROM ideas i LEFT JOIN grades g ON g.idea_id = i.idea_id GROUP BY i.idea_id ORDER BY i.seq").fetchall()
+        return [{"idea_id": a, "as_of": b, "ticker": c, "asset_class": d, "horizon_class": e, "reference_price": f,
+                 "created_at": g, "graded": set(h)} for a, b, c, d, e, f, g, h in rows]
+
+    def complete_grade(self, run_id: int, grades: list[tuple[dict, dict]], symbols_read: int, skipped, now: datetime,
+                       cap: int) -> int:
+        """One transaction: insert every grade (conflicts ignored), queue `idea_graded` for each inserted one, complete the run."""
+        from psycopg.types.json import Jsonb
+        for _, ev in grades:
+            check_event(ev)
+        n = 0
+        with self.conn.transaction():
+            for g, ev in grades:
+                cur = self.conn.execute(
+                    "INSERT INTO grades (idea_id, horizon_days, as_of_end, return_pct, benchmark_ticker, benchmark_return_pct, "
+                    "excess_pct, mfe_pct, mae_pct, graded_at, run_id) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) "
+                    "ON CONFLICT (idea_id, horizon_days) DO NOTHING",
+                    (g["idea_id"], g["horizon_days"], g["as_of_end"], g["return_pct"], g["benchmark_ticker"],
+                     g["benchmark_return_pct"], g["excess_pct"], g["mfe_pct"], g["mae_pct"], now, run_id))
+                if cur.rowcount == 1:
+                    n += 1
+                    self._queue(ev, cap)
+            self.conn.execute("UPDATE runs SET complete = true, finished_at = %s, symbols_read = %s, skipped = %s, error = NULL "
+                              "WHERE run_id = %s", (now, symbols_read, Jsonb(list(skipped)), run_id))
+        return n
+
+    # ---- drop ----
+    def drops_on(self, day) -> set:
+        return {(t, lv) for t, lv in self.conn.execute("SELECT ticker, level FROM drops WHERE date = %s", (day,)).fetchall()}
+
+    def record_drop(self, run_id: int, row: dict, event: dict, cap: int) -> bool:
+        """One transaction: the drop row and its `price_drop` event. False when (ticker, date, level) already exists."""
+        check_event(event)
+        with self.conn.transaction():
+            cur = self.conn.execute(
+                "INSERT INTO drops (ticker, date, level, price, prev_close, change_bp, quote_ts, run_id) "
+                "VALUES (%s,%s,%s,%s,%s,%s,%s,%s) ON CONFLICT (ticker, date, level) DO NOTHING",
+                (row["ticker"], row["date"], row["level"], row["price"], row["prev_close"], row["change_bp"],
+                 row["quote_ts"], run_id))
+            if cur.rowcount != 1:
+                return False
+            self._queue(event, cap)
+        return True
+
+    # ---- generic ----
+    def finish_run(self, run_id: int, symbols_read: int, skipped, now: datetime) -> None:
+        from psycopg.types.json import Jsonb
+        self.conn.execute("UPDATE runs SET complete = true, finished_at = %s, symbols_read = %s, skipped = %s, error = NULL "
+                          "WHERE run_id = %s", (now, symbols_read, Jsonb(list(skipped)), run_id))
+
+    def last_screen_asof(self):
+        return self.conn.execute("SELECT max(as_of) FROM runs WHERE kind = 'screen' AND complete").fetchone()[0]

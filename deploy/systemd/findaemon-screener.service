@@ -1,0 +1,68 @@
+# FinnancialDaemon Screener (S5: ideas, grades, drops; read-only REST, 127.0.0.1:8705)
+# Template: InfraSetup's setup.sh (--include screener) fills the placeholders and installs it as /etc/systemd/system/findaemon-screener.service.
+# This unit is the daemon only (`screener serve`). The jobs run, grade and drop are separate units started by timers.
+# No secrets in this file: the program reads its connection string and tokens from mode-600 files under
+# @FINDAEMON_HOME@/screener/secrets/ (owned by the service user, directory mode 700).
+[Unit]
+Description=FinnancialDaemon Screener (ideas, grades, drops; 127.0.0.1:8705)
+After=network-online.target postgresql.service findaemon-eventhub.service findaemon-datafeeder.service
+Wants=network-online.target
+PartOf=findaemon.target
+StartLimitIntervalSec=300
+StartLimitBurst=5
+
+[Service]
+Type=simple
+User=@USER@
+Group=@USER@
+WorkingDirectory=@FINDAEMON_HOME@
+Environment=FINDAEMON_HOME=@FINDAEMON_HOME@
+Environment=PYTHONDONTWRITEBYTECODE=1
+Environment=PYTHONUNBUFFERED=1
+ExecStart=@CODE_DIR@/Screener/.venv/bin/screener --home @FINDAEMON_HOME@/screener serve
+
+# Restart on failure with a pause; after StartLimitBurst failures in StartLimitIntervalSec systemd stops trying (visible in
+# `systemctl status`). systemd >= 254 (Ubuntu 24.04) can also grow the pause: uncomment the next two lines there.
+Restart=on-failure
+RestartSec=5s
+#RestartSteps=5
+#RestartMaxDelaySec=5min
+
+# Logs go to journald: journalctl -u findaemon-screener -f
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=findaemon-screener
+
+# --- network: loopback only (it serves 127.0.0.1 and reads DataFeeder, NewsFeeder and EventHub on this machine, never the Internet)
+IPAddressDeny=any
+IPAddressAllow=localhost
+
+# --- hardening (see docs/deploy_ubuntu.md; test with `systemd-analyze security UNIT`)
+NoNewPrivileges=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectSystem=strict
+ReadWritePaths=@FINDAEMON_HOME@
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+SystemCallFilter=@system-service
+SystemCallErrorNumber=EPERM
+CapabilityBoundingSet=
+UMask=0077
+# MemoryDenyWriteExecute=yes     # try it; some Python wheels need writable+executable memory and then fail to import
+# Resource limits: examples only, size them for your machine, then uncomment.
+#MemoryMax=1G
+#TasksMax=256
+
+[Install]
+WantedBy=findaemon.target

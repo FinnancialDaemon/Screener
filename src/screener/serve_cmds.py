@@ -80,7 +80,40 @@ def _stop(instance, out) -> int:
     return EXIT_FAILED
 
 
-def _status(instance, out) -> int:
+def _db_status(instance, factory, out) -> None:
+    """Active profile, outbox counts and last screened as_of; each line degrades alone. Never writes, never shows driver text."""
+    try:
+        store = factory(instance, create=False)
+    except Exception:
+        out("database: unavailable")
+        return
+    try:
+        for label, fn in (("profile", _profile_line), ("outbox", _outbox_line), ("last screen as_of", _asof_line)):
+            try:
+                out(f"{label}: {fn(store)}")
+            except Exception:
+                out(f"{label}: unavailable")
+    finally:
+        store.close()
+
+
+def _profile_line(store) -> str:
+    a = store.active_profile()
+    return "none active" if a is None else f"{a.name} v{a.version} ({a.hash[:12]})"
+
+
+def _outbox_line(store) -> str:
+    c = store.outbox_counts()
+    return f"{c['queued']} queued, {c['rejected']} refused, {c['capped']} capped"
+
+
+def _asof_line(store) -> str:
+    d = store.last_screen_asof()
+    return "none" if d is None else str(d)
+
+
+def _status(instance, out, factory) -> int:
+    _db_status(instance, factory, out)
     pid = daemon.read_pid(instance)
     if pid is None:
         out("daemon: not running (screener start)")
@@ -132,5 +165,5 @@ def dispatch(args, instance, *, out, clock, factory) -> int:
     if args.cmd == "stop":
         return _stop(instance, out)
     if args.cmd == "status":
-        return _status(instance, out)
+        return _status(instance, out, factory)
     return _tokens(args, instance, factory, clock, out)

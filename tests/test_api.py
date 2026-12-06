@@ -215,7 +215,7 @@ def test_loopback_socket_smoke(env):
         api.make_server(app.ctx, "0.0.0.0", 0)
     server = api.make_server(app.ctx, "127.0.0.1", 0)
     assert server.server_address[0] == "127.0.0.1"
-    t = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.1}, daemon=True)
+    t = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.005}, daemon=True)
     t.start()
     try:
         base = f"http://127.0.0.1:{server.server_address[1]}"

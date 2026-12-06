@@ -209,12 +209,12 @@ def test_jobs_without_profile_exit_4_and_write_nothing(h, job):
 
 
 @pytest.mark.parametrize("job", ["grade", "drop"])
-def test_job_with_profile_is_not_built(h, job):
+def test_job_with_profile_but_settings_unset_does_nothing(h, job):
     f, _ = write_profile(h.tmp)
     h.run("profile", "set", str(f))
     h.run("profile", "use", "swing_a")
     h.out.clear()
-    assert h.run(job) == 1 and "not built yet" in h.text()
+    assert h.run(job) == 4 and "settings unset" in h.text()
 
 
 def test_run_with_profile_but_unset_settings_exits_4(h):

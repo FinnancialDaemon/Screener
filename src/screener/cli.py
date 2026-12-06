@@ -1,10 +1,11 @@
-"""`screener ...`: the command line (screener.md section 9). Built so far: profile and config commands, and the no-profile
-refusal of `run`, `grade` and `drop` (their jobs are not built yet).
+"""`screener ...`: the command line (screener.md section 9). Built so far: profile, config, run, grade, drop, outbox and the
+daemon and token commands.
 
   screener [--home DIR] [--instance NAME] [--port N] [--json] COMMAND
     profile set FILE | validate FILE | use REF | show [REF] | list | example
     config set KEY VALUE [--reason TEXT] | unset KEY [--reason TEXT] | show
-    run | grade | drop      refuse with exit 4 when no profile is active (nothing is written)
+    run | grade | drop [--dry-run]    exit 4 when no profile is active or settings are unset (nothing is written)
+    outbox status | drain
 
 The profile and the settings are the owner's politics: they change only here, every change appends a history row, and no
 command invents a value. `REF` is `name`, `name@version` or a hash prefix. No command takes a secret as an argument.
@@ -79,8 +80,7 @@ def build_parser() -> argparse.ArgumentParser:
     cun.add_argument("--reason")
     cs.add_parser("show")
     jobs_cmd.add_run_parser(fs)
-    for job in ("grade", "drop"):
-        fs.add_parser(job, help=f"the {job} job (needs an active profile; not built yet)")
+    jobs_cmd.add_job_parsers(fs)
     serve_cmds.add_parsers(fs)
     return p
 
@@ -211,20 +211,25 @@ def _config(args, factory, instance, clock, out) -> int:
     return EXIT_OK
 
 
-# ---- jobs (stubs: the gate is real, the work is not built yet) -------------------------------------------------
+# ---- jobs: the gate is here, the work is in jobs, grade, drop ---------------------------------------------------
 def _job(args, factory, instance, clock, out) -> int:
     store = factory(instance, create=False)         # never writes: no schema is created
     try:
         active = store.active_profile()
-        if active is not None and args.cmd == "run":
-            return jobs_cmd.run_cmd(args, store, active, clock, out)
+        if active is not None:
+            return jobs_cmd.job_cmd(args, store, active, clock, out)
     finally:
         store.close()
-    if active is None:
-        out(f"no active profile: {args.cmd} did nothing (set one with: screener profile set FILE; screener profile use REF)")
-        return EXIT_NO_POLICY
-    out(f"{args.cmd}: not built yet (profile {active.name} v{active.version} is active); nothing was done")
-    return EXIT_FAILED
+    out(f"no active profile: {args.cmd} did nothing (set one with: screener profile set FILE; screener profile use REF)")
+    return EXIT_NO_POLICY
+
+
+def _outbox(args, factory, instance, out) -> int:
+    store = factory(instance, create=False)
+    try:
+        return jobs_cmd.outbox_cmd(args, store, out)
+    finally:
+        store.close()
 
 
 def run(args, instance, *, out, clock, factory) -> int:
@@ -235,6 +240,8 @@ def run(args, instance, *, out, clock, factory) -> int:
             return _config(args, factory, instance, clock, out)
         if args.cmd in serve_cmds.DAEMON_CMDS or args.cmd in serve_cmds.TOKEN_CMDS:
             return serve_cmds.dispatch(args, instance, out=out, clock=clock, factory=factory)
+        if args.cmd == "outbox":
+            return _outbox(args, factory, instance, out)
         return _job(args, factory, instance, clock, out)
     except DatabaseError as e:
         out(f"error: {e.code}")

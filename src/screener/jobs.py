@@ -5,7 +5,7 @@ every snapshot). Atomic: any unreadable input records the run `complete=false` w
 nothing; ideas and their events are written in one transaction. Exit codes: 0 done or already done, 1 failed,
 3 waiting, lock held or dependency down. (2 and 4 are decided before this module is called.)
 
-Not built here: NewsFeeder (`news_count_3d` stays null; filters on it are false), grade, drop.
+Not built here: NewsFeeder (`news_count_3d` stays null; filters on it are false). Grade and drop: grade.py, drop.py.
 """
 from __future__ import annotations
 
@@ -105,50 +105,26 @@ def screen_candidates(profile_body: dict, as_of: date, universe, bars: dict, nex
 def run_job(store, profile, feeder, hub, clock, out, settings: dict, *, as_of_override: date | None = None,
             dry_run: bool = False) -> int:
     """The whole `screener run` after the policy gate. `profile` is a ProfileRow; `hub` may be None (events stay queued)."""
+    return locked(store, "run", out, dry_run, lambda: _run(store, profile, feeder, hub, clock, out, settings, as_of_override, dry_run))
+
+
+def locked(store, kind: str, out, dry_run: bool, fn) -> int:
+    """Run `fn` under the advisory lock of job `kind` (a dry run takes none); exit 3 when another process holds it."""
     if dry_run:
-        return _run(store, profile, feeder, hub, clock, out, settings, as_of_override, True)
-    if not store.try_job_lock("run"):
-        out("another run job holds the lock; nothing was done")
+        return fn()
+    if not store.try_job_lock(kind):
+        out(f"another {kind} job holds the lock; nothing was done")
         return EXIT_UNAVAILABLE
     try:
-        return _run(store, profile, feeder, hub, clock, out, settings, as_of_override, False)
+        return fn()
     finally:
-        store.release_job_lock("run")
+        store.release_job_lock(kind)
 
 
-def _drain(store, hub, out) -> None:
-    if hub is None:
-        counts = store.outbox_counts()
-        out(f"eventhub is not configured: {counts['queued']} event(s) stay queued (screener config set eventhub.url / eventhub.token_file)")
-        return
-    r = outbox.drain(store, hub)
-    out(f"events: {r.delivered} delivered, {r.rejected} refused" + (f"; not delivered: {r.error} (kept queued)" if r.error else ""))
-
-
-class _Run:
-    """State of one run: lets any failure be recorded against the run row (created lazily)."""
-
-    def __init__(self, store, P, clock, T0, guess, dry):
-        self.store, self.P, self.clock, self.T0, self.guess, self.dry = store, P, clock, T0, guess, dry
-        self.run_id = None
-
-    def begin(self, as_of, expected: int) -> None:
-        if not self.dry:
-            self.run_id = self.store.begin_run("screen", self.P.hash, as_of, self.T0, self.T0, expected)
-
-    def fail(self, code: str) -> None:
-        if self.dry:
-            return
-        if self.run_id is None:
-            self.begin(self.guess, 0)
-        self.store.fail_run(self.run_id, code, self.clock.now())
-
-
-def _run(store, P, feeder, hub, clock, out, settings, override, dry) -> int:
-    T0 = clock.now()
-    r = _Run(store, P, clock, T0, override or T0.astimezone(NY).date(), dry)
+def guarded(r, out, fn) -> int:
+    """Run `fn`; any failure is recorded against the run `r` with a fixed code and mapped to an exit code."""
     try:
-        return _steps(r, feeder, hub, out, int(settings["outbox.cap"]), override)
+        return fn()
     except _Stop as s:
         out(f"run failed: {s.code}")
         r.fail(s.code)
@@ -164,6 +140,40 @@ def _run(store, P, feeder, hub, clock, out, settings, override, dry) -> int:
         out(f"run failed: internal_error ({e.code})")
         r.fail("internal_error")
         return EXIT_FAILED
+
+
+def _drain(store, hub, out) -> None:
+    if hub is None:
+        counts = store.outbox_counts()
+        out(f"eventhub is not configured: {counts['queued']} event(s) stay queued (screener config set eventhub.url / eventhub.token_file)")
+        return
+    r = outbox.drain(store, hub)
+    out(f"events: {r.delivered} delivered, {r.rejected} refused" + (f"; not delivered: {r.error} (kept queued)" if r.error else ""))
+
+
+class _Run:
+    """State of one run: lets any failure be recorded against the run row (created lazily)."""
+
+    def __init__(self, store, P, clock, T0, guess, dry, kind="screen"):
+        self.store, self.P, self.clock, self.T0, self.guess, self.dry, self.kind = store, P, clock, T0, guess, dry, kind
+        self.run_id = None
+
+    def begin(self, as_of, expected: int) -> None:
+        if not self.dry:
+            self.run_id = self.store.begin_run(self.kind, self.P.hash, as_of, self.T0, self.T0, expected)
+
+    def fail(self, code: str) -> None:
+        if self.dry:
+            return
+        if self.run_id is None:
+            self.begin(self.guess, 0)
+        self.store.fail_run(self.run_id, code, self.clock.now())
+
+
+def _run(store, P, feeder, hub, clock, out, settings, override, dry) -> int:
+    T0 = clock.now()
+    r = _Run(store, P, clock, T0, override or T0.astimezone(NY).date(), dry)
+    return guarded(r, out, lambda: _steps(r, feeder, hub, out, int(settings["outbox.cap"]), override))
 
 
 def _list(feeder, name: str) -> list[str]:

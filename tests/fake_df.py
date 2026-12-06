@@ -19,6 +19,8 @@ class FakeDF:
         self.earnings = []      # dicts
         self.truncated = False
         self.fail = None        # callable(path, query) -> status or None
+        self.quotes = {}        # sym -> quote dict (price, prev_close, ts, ...)
+        self.adjustments = []   # dicts with symbol, detected_at, ...
 
     def add(self, sym, ts, close, ingest="2026-01-01T00:00:00Z", volume=1000000, spread=1):
         c = float(close)
@@ -60,6 +62,14 @@ class FakeDF:
             return 200, {"timeframe": "1d", "quality": "delayed", "bars": {s: self._bars(s, q) for s in syms}}
         if path.startswith("/v1/bars/"):
             return 200, {"symbol": path.rsplit("/", 1)[1], "quality": "delayed", "bars": self._bars(path.rsplit("/", 1)[1], q)}
+        if path.startswith("/v1/quotes/"):
+            sym = path.rsplit("/", 1)[1]
+            if sym not in self.quotes:
+                return 404, {"code": "not_found"}
+            return 200, {"quote": {"symbol": sym, **self.quotes[sym]}, "quality": "delayed"}
+        if path == "/v1/adjustments":
+            rows = [a for a in self.adjustments if "symbol" not in q or a["symbol"] == q["symbol"]]
+            return 200, {"adjustments": rows}
         if path == "/v1/earnings/calendar":
             items = [e for e in self.earnings if q["from"] <= e["report_date"] <= q["to"]]
             return 200, {"quality": "unofficial", "items": items, "truncated": self.truncated, "count": len(items)}

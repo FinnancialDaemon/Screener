@@ -75,6 +75,8 @@ class MemoryJobStore(MemoryStore):
         self._next = 1
         self.locked = set()
         self.lock_busy = False
+        self.grades = []
+        self.drops = []
 
     def ensure_ready(self):
         pass
@@ -162,3 +164,38 @@ class MemoryJobStore(MemoryStore):
             self._queue(ev, cap)
         self.runs[run_id - 1].update(complete=True, symbols_read=symbols_read, skipped=list(skipped), error=None)
         return n
+    # ---- grade, drop (mirror jobstore.PgJobMixin) ----
+    def grading_candidates(self):
+        return [{**i, "graded": {g["horizon_days"] for g in self.grades if g["idea_id"] == i["idea_id"]}} for i in self.ideas]
+
+    def complete_grade(self, run_id, grades, symbols_read, skipped, now, cap):
+        from screener.outbox import check_event
+        for _, ev in grades:
+            check_event(ev)
+        n = 0
+        for g, ev in grades:
+            if any((x["idea_id"], x["horizon_days"]) == (g["idea_id"], g["horizon_days"]) for x in self.grades):
+                continue
+            self.grades.append({**g, "run_id": run_id, "graded_at": now})
+            n += 1
+            self._queue(ev, cap)
+        self.runs[run_id - 1].update(complete=True, symbols_read=symbols_read, skipped=list(skipped), error=None)
+        return n
+
+    def drops_on(self, day):
+        return {(d["ticker"], d["level"]) for d in self.drops if d["date"] == day}
+
+    def record_drop(self, run_id, row, event, cap):
+        from screener.outbox import check_event
+        check_event(event)
+        if (row["ticker"], row["date"], row["level"]) in {(d["ticker"], d["date"], d["level"]) for d in self.drops}:
+            return False
+        self.drops.append({**row, "run_id": run_id})
+        self._queue(event, cap)
+        return True
+
+    def finish_run(self, run_id, symbols_read, skipped, now):
+        self.runs[run_id - 1].update(complete=True, symbols_read=symbols_read, skipped=list(skipped), error=None)
+
+    def last_screen_asof(self):
+        return max((r["as_of"] for r in self.runs if r["kind"] == "screen" and r["complete"]), default=None)

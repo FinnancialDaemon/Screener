@@ -149,3 +149,96 @@ def test_run_job_failure_records_incomplete_on_postgres(tmp_path, store):
         assert c.execute("SELECT complete, error FROM runs").fetchone() == (False, "feeder_unavailable")
         assert c.execute("SELECT count(*) FROM ideas").fetchone()[0] == 0
         assert [r[0] for r in c.execute("SELECT kind FROM outbox")] == ["eod_closed"]
+
+
+# ---- grade and drop ----------------------------------------------------------------------------------------------
+def grade_row(iid, h=2, excess="2.5000"):
+    from datetime import date
+    g = {"idea_id": iid, "horizon_days": h, "as_of_end": date(2026, 12, 3), "return_pct": Decimal("3.0000"),
+         "benchmark_ticker": "SPY", "benchmark_return_pct": Decimal("0.5000"), "excess_pct": Decimal(excess),
+         "mfe_pct": Decimal("4.0000"), "mae_pct": Decimal("0.0000")}
+    return g, events.idea_graded(iid, "T1", h, 250, NOW)
+
+
+def test_grading_candidates_and_complete_grade_idempotent_append_only(store):
+    import psycopg
+    from datetime import date
+    rid = make_run(store, H)
+    store.complete_screen(rid, [idea(H, 1)], 1, [], NOW, 100)
+    c = store.grading_candidates()
+    assert len(c) == 1 and c[0]["graded"] == set() and c[0]["reference_price"] == Decimal("10.5")
+    grid = store.begin_run("grade", H, D, T0, T0, 1)
+    assert store.complete_grade(grid, [grade_row("i_0000000000000001")], 1, [], NOW, 100) == 1
+    assert store.grading_candidates()[0]["graded"] == {2}
+    grid2 = store.begin_run("grade", H, date(2026, 12, 2), T0, T0, 1)
+    assert store.complete_grade(grid2, [grade_row("i_0000000000000001")], 1, [], NOW, 100) == 0     # no second row, no event
+    assert store.conn.execute("SELECT count(*) FROM grades").fetchone()[0] == 1
+    assert [r[0] for r in store.conn.execute("SELECT ref FROM outbox WHERE kind = 'idea_graded'")] == ["i_0000000000000001:2"]
+    assert store.conn.execute("SELECT return_pct, excess_pct FROM grades").fetchone() == (Decimal("3.0000"), Decimal("2.5000"))
+    with pytest.raises(psycopg.Error):
+        store.conn.execute("UPDATE grades SET excess_pct = 0")
+
+
+def test_complete_grade_invalid_event_rolls_back(store):
+    rid = make_run(store, H)
+    store.complete_screen(rid, [idea(H, 1)], 1, [], NOW, 100)
+    grid = store.begin_run("grade", H, D, T0, T0, 1)
+    g, ev = grade_row("i_0000000000000001")
+    ev["payload"]["excess_bp"] = 2.5
+    with pytest.raises(EventError):
+        store.complete_grade(grid, [(g, ev)], 1, [], NOW, 100)
+    assert store.conn.execute("SELECT count(*) FROM grades").fetchone()[0] == 0
+
+
+def test_record_drop_once_per_level_with_event_and_drops_on(store):
+    rid = make_run(store, H)
+    row = {"ticker": "AAA", "date": D, "level": 500, "price": Decimal("95.0"), "prev_close": Decimal("100"),
+           "change_bp": -500, "quote_ts": "2026-12-01T10:00:00"}
+    ev = events.price_drop(D.isoformat(), "AAA", "95.0", "100", -500, 500, row["quote_ts"], NOW)
+    assert store.record_drop(rid, row, ev, 100) is True
+    assert store.record_drop(rid, row, ev, 100) is False
+    assert store.drops_on(D) == {("AAA", 500)}
+    assert store.conn.execute("SELECT count(*) FROM outbox WHERE kind = 'price_drop'").fetchone()[0] == 1
+    bad = dict(ev, payload={**ev["payload"], "level": 1.5})
+    with pytest.raises(EventError):
+        store.record_drop(rid, {**row, "level": 300}, bad, 100)
+    assert store.drops_on(D) == {("AAA", 500)}
+
+
+def test_finish_run_and_last_screen_asof(store):
+    assert store.last_screen_asof() is None
+    rid = make_run(store, H)
+    store.finish_run(rid, 3, [{"symbol": "X", "reason": "no_quote"}], NOW)
+    assert store.last_screen_asof() == D
+    assert store.conn.execute("SELECT complete, symbols_read FROM runs").fetchone() == (True, 3)
+
+
+def test_grade_and_drop_jobs_on_postgres(tmp_path, store):
+    from datetime import datetime as dt, timezone as tz
+    from drop_helpers import quote
+    import test_grade_job as tg
+    with tg.mk(tmp_path) as e:
+        i = e.store.ideas[0]
+        e.store = store
+        row, _ = store.put_profile(e.profile.body, T0)
+        store.activate(row.hash, T0)
+        e.profile = row
+        rid = store.begin_run("screen", row.hash, D, T0, T0, 1)
+        store.complete_screen(rid, [({**i, "profile_hash": row.hash, "snapshot": {}}, events.idea_published(
+            i["idea_id"], "AAA", "SWING", "liquid", "STOCK", "p@1", NOW))], 1, [], NOW, 100)
+        e.clock.set(tg.NOW)
+        assert tg.go_grade(e) == 0
+        assert store.conn.execute("SELECT horizon_days, return_pct, excess_pct FROM grades").fetchall() == [
+            (2, Decimal("3.0000"), Decimal("2.5000"))]
+        assert [x["kind"] for x in e.hub.stored].count("idea_graded") == 1 and store.outbox_counts()["queued"] == 0
+        assert tg.go_grade(e) == 0 and "already done" in e.out[-1]
+        # drop
+        from screener import drop as dropmod
+        e.df.lists["priority"] = ["AAA"]
+        e.df.quotes["AAA"] = quote(95.0)
+        e.clock.set(dt(2026, 12, 2, 15, 0, tzinfo=tz.utc))
+        assert dropmod.drop_job(store, row, e.feeder(), e.hubclient(), e.clock, e.out.append, tg.SETTINGS) == 0
+        assert store.conn.execute("SELECT level, change_bp FROM drops ORDER BY level").fetchall() == [(300, -500), (500, -500)]
+        assert dropmod.drop_job(store, row, e.feeder(), e.hubclient(), e.clock, e.out.append, tg.SETTINGS) == 0
+        assert store.conn.execute("SELECT count(*) FROM drops").fetchone()[0] == 2
+        assert store.conn.execute("SELECT count(*) FROM runs WHERE kind = 'drop' AND complete").fetchone()[0] == 2
