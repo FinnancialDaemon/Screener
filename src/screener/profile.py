@@ -134,6 +134,8 @@ def validate(body: dict, benchmarks) -> None:
     for k in ("open", "close"):
         if not isinstance(d["window"][k], str) or not HHMM_RE.match(d["window"][k]):
             _fail(f"drop.window.{k}: HH:MM")
+    if d["window"]["open"] >= d["window"]["close"]:                 # zero-padded HH:MM compares as text
+        _fail("drop.window: open must be before close (a window that never holds would silently never run)")
     _int(d["max_quote_age_min"], 1, None, "drop.max_quote_age_min")
 
 

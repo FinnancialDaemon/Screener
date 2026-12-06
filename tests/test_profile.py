@@ -147,3 +147,11 @@ def test_each_pipeline_names_its_list_and_the_name_is_checked():
         p["pipelines"]["swing"]["universe_list"] = bad
         with pytest.raises(ProfileError, match="universe_list"):
             pf.validate(p, BENCH)
+
+
+def test_drop_window_must_open_before_it_closes():
+    for o, c in (("16:15", "09:30"), ("09:30", "09:30")):
+        p = good()
+        p["drop"]["window"].update({"open": o, "close": c})
+        with pytest.raises(ProfileError, match="window"):
+            pf.validate(p, BENCH)
