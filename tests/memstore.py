@@ -142,6 +142,9 @@ class MemoryJobStore(MemoryStore):
     def has_complete_run(self, kind, profile_hash, as_of):
         return any(r["kind"] == kind and r["profile_hash"] == profile_hash and r["as_of"] == as_of and r["complete"] for r in self.runs)
 
+    def has_complete_run_other_profile(self, kind, profile_hash, as_of):
+        return any(r["kind"] == kind and r["profile_hash"] != profile_hash and r["as_of"] == as_of and r["complete"] for r in self.runs)
+
     def begin_run(self, kind, profile_hash, as_of, started_at, bars_as_of, expected):
         self.runs.append({"run_id": len(self.runs) + 1, "kind": kind, "profile_hash": profile_hash, "as_of": as_of,
                           "started_at": started_at, "bars_as_of": bars_as_of, "symbols_expected": expected,

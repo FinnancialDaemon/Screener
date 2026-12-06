@@ -108,6 +108,10 @@ class PgJobMixin:
         return self.conn.execute("SELECT 1 FROM runs WHERE kind = %s AND profile_hash = %s AND as_of = %s AND complete",
                                  (kind, profile_hash, as_of)).fetchone() is not None
 
+    def has_complete_run_other_profile(self, kind: str, profile_hash: str, as_of) -> bool:
+        return self.conn.execute("SELECT 1 FROM runs WHERE kind = %s AND profile_hash <> %s AND as_of = %s AND complete LIMIT 1",
+                                 (kind, profile_hash, as_of)).fetchone() is not None
+
     def begin_run(self, kind, profile_hash, as_of, started_at, bars_as_of, expected: int) -> int:
         return self.conn.execute(
             "INSERT INTO runs (kind, profile_hash, as_of, started_at, bars_as_of, symbols_expected) "

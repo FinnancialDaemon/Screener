@@ -26,6 +26,8 @@ def add_run_parser(fs) -> None:
     p = fs.add_parser("run", help="end-of-day decision, then screen the universe (needs an active profile)")
     p.add_argument("--as-of", type=_day, help="screen this market date (YYYY-MM-DD) instead of the latest benchmark date")
     p.add_argument("--dry-run", action="store_true", help="read and compute; write and publish nothing")
+    p.add_argument("--allow-reprofile", action="store_true",
+                   help="screen a date that a complete run under another profile already screened (tuning: say so on purpose)")
 
 
 def add_job_parsers(fs) -> None:
@@ -70,7 +72,8 @@ def run_cmd(args, store, profile, clock, out, *, sleep=time.sleep) -> int:
     have, feeder, hub = got
     if not args.dry_run:
         store.ensure_ready()
-    return jobs.run_job(store, profile, feeder, hub, clock, out, have, as_of_override=args.as_of, dry_run=args.dry_run)
+    return jobs.run_job(store, profile, feeder, hub, clock, out, have, as_of_override=args.as_of, dry_run=args.dry_run,
+                        allow_reprofile=args.allow_reprofile)
 
 
 def job_cmd(args, store, profile, clock, out, *, sleep=time.sleep) -> int:

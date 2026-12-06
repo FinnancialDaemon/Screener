@@ -1,4 +1,5 @@
 """`screener run`: EOD rule (5), point-in-time (6), atomic runs (7) of screener.md section 12, plus idea storage."""
+import copy
 from datetime import date, datetime, timedelta, timezone
 
 import pytest
@@ -247,3 +248,35 @@ def test_database_error_mid_run_is_a_database_unavailable_exit(tmp_path):
         with pytest.raises(DatabaseError):
             e.run()
         assert e.store.locked == set()
+
+
+# ---- GAP-27: screening the same day under another profile is tuning ----------------------------------------------------
+def _other_profile(e):
+    body = copy.deepcopy(e.profile.body)
+    body["pipelines"]["swing"]["strategies"][0]["max_ideas"] = 1
+    from screener.profile import profile_hash
+    from screener.store import ProfileRow
+    return ProfileRow("swing_a", 2, profile_hash(body), body, T0, True)
+
+
+def test_second_profile_on_a_screened_day_is_refused_without_allow_reprofile(tmp_path):
+    with Env(tmp_path) as e:
+        assert e.run() == 0 and len(e.store.ideas) == 3
+        runs, reads = len(e.store.runs), sum("asof" in q for _, q in e.feed.requests)
+        e.profile = _other_profile(e)
+        assert e.run() == 1 and "--allow-reprofile" in e.text()
+        assert len(e.store.runs) == runs and len(e.store.ideas) == 3 and sum("asof" in q for _, q in e.feed.requests) == reads
+        assert e.run(allow_reprofile=True) == 0
+        assert len(e.store.ideas) == 4 and e.store.ideas[-1]["profile_hash"] == e.profile.hash
+
+
+def test_allow_reprofile_flag_reaches_the_job_from_the_cli(tmp_path):
+    from clifix import configure, go
+    with Env(tmp_path) as e:
+        configure(e)
+        assert go(e, "run") == 0
+        e.profile = _other_profile(e)
+        e.store.put_profile(e.profile.body, T0)
+        e.store.activate(e.profile.hash, T0)
+        assert go(e, "run") == 1
+        assert go(e, "run", "--allow-reprofile") == 0

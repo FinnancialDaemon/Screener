@@ -103,9 +103,9 @@ def screen_candidates(profile_body: dict, as_of: date, universe, bars: dict, nex
 
 
 def run_job(store, profile, feeder, hub, clock, out, settings: dict, *, as_of_override: date | None = None,
-            dry_run: bool = False) -> int:
+            dry_run: bool = False, allow_reprofile: bool = False) -> int:
     """The whole `screener run` after the policy gate. `profile` is a ProfileRow; `hub` may be None (events stay queued)."""
-    return locked(store, "run", out, dry_run, lambda: _run(store, profile, feeder, hub, clock, out, settings, as_of_override, dry_run))
+    return locked(store, "run", out, dry_run, lambda: _run(store, profile, feeder, hub, clock, out, settings, as_of_override, dry_run, allow_reprofile))
 
 
 def locked(store, kind: str, out, dry_run: bool, fn) -> int:
@@ -180,10 +180,10 @@ class _Run:
         self.store.fail_run(self.run_id, code, self.clock.now())
 
 
-def _run(store, P, feeder, hub, clock, out, settings, override, dry) -> int:
+def _run(store, P, feeder, hub, clock, out, settings, override, dry, allow_reprofile=False) -> int:
     T0 = clock.now()
     r = _Run(store, P, clock, T0, override or T0.astimezone(NY).date(), dry)
-    return guarded(r, out, lambda: _steps(r, feeder, hub, out, int(settings["outbox.cap"]), override))
+    return guarded(r, out, lambda: _steps(r, feeder, hub, out, int(settings["outbox.cap"]), override, allow_reprofile))
 
 
 def _list(feeder, name: str) -> list[str]:
@@ -196,7 +196,7 @@ def _list(feeder, name: str) -> list[str]:
     return syms
 
 
-def _steps(r, feeder, hub, out, cap, override) -> int:
+def _steps(r, feeder, hub, out, cap, override, allow_reprofile=False) -> int:
     store, P, clock, T0, dry = r.store, r.P, r.clock, r.T0, r.dry
     body = P.body
     today = T0.astimezone(NY).date()
@@ -227,6 +227,10 @@ def _steps(r, feeder, hub, out, cap, override) -> int:
     if closed and store.has_complete_run("screen", P.hash, D):
         out(f"{D}: already done")
         return EXIT_OK
+    if not dry and not allow_reprofile and store.has_complete_run_other_profile("screen", P.hash, D):
+        out(f"{D}: already screened under another profile; screening it again is tuning. Nothing was done "
+            "(to do it on purpose: screener run --as-of D --allow-reprofile)")
+        return EXIT_FAILED
 
     # 2. completeness
     if not closed:
