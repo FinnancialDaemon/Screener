@@ -139,3 +139,17 @@ def test_cli_gate_and_end_to_end(tmp_path):
         assert go(e, "drop") == 4 and e.store.runs == [] and e.feed.requests == []
         configure(e)
         assert go(e, "drop") == 0 and len(e.store.drops) == 2 and len(e.hub.stored) == 2
+
+
+def test_control_characters_in_quote_ts_are_unparsed_not_stored(tmp_path):
+    quotes = {"AAA": q(90.0, ts="2026-12-02T10:00:00\n"), "BBB": q(90.0, ts="2026-12-02T10:00:00\x00"),
+              "CCC": q(90.0, ts="2026-12-02T10:00:00\x7f")}
+    with mk(tmp_path, quotes, ("AAA", "BBB", "CCC")) as e:
+        assert go_drop(e) == 0 and e.store.drops == [] and e.hub.stored == []
+        assert [s["reason"] for s in e.store.runs[-1]["skipped"]] == ["quote_ts_unparsed"] * 3
+
+
+def test_non_positive_price_is_skipped_never_a_drop(tmp_path):
+    with mk(tmp_path, {"AAA": q(0), "BBB": q(-5.0)}, ("AAA", "BBB")) as e:
+        assert go_drop(e) == 0 and e.store.drops == [] and e.hub.stored == []
+        assert [(s["symbol"], s["reason"]) for s in e.store.runs[-1]["skipped"]] == [("AAA", "no_prev_close"), ("BBB", "no_prev_close")]

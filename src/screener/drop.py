@@ -22,6 +22,8 @@ def parse_quote_ts(text, tz: ZoneInfo) -> datetime | None:
     """Aware -> converted to `tz`; naive -> read as `tz` (DataFeeder gives the exchange's local time); unparseable -> None."""
     if not isinstance(text, str) or not text or len(text) > events.MAX_STR:
         return None
+    if any(ord(c) < 32 or ord(c) == 127 for c in text):      # the provider text is stored and published as it came: no control characters
+        return None
     try:
         t = datetime.fromisoformat(text.strip().replace("Z", "+00:00"))
     except ValueError:
@@ -81,7 +83,7 @@ def _steps(r, feeder, hub, out, cap, d, tz) -> int:
             continue
         read += 1
         price, prev = q.get("price"), q.get("prev_close")
-        if price is None or prev is None or prev <= 0:
+        if price is None or prev is None or prev <= 0 or price <= 0:     # a zero or negative price is a bad quote, not a -100% drop
             skipped.append({"symbol": sym, "reason": "no_prev_close"})
             continue
         qdt = parse_quote_ts(q.get("ts"), tz)
