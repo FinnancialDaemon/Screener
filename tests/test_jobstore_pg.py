@@ -242,3 +242,22 @@ def test_grade_and_drop_jobs_on_postgres(tmp_path, store):
         assert dropmod.drop_job(store, row, e.feeder(), e.hubclient(), e.clock, e.out.append, tg.SETTINGS) == 0
         assert store.conn.execute("SELECT count(*) FROM drops").fetchone()[0] == 2
         assert store.conn.execute("SELECT count(*) FROM runs WHERE kind = 'drop' AND complete").fetchone()[0] == 2
+
+
+def test_owner_store_reads_and_request_decisions_pg(store):
+    from datetime import date
+    assert store.schema_version() == schema.SCHEMA_VERSION
+    h = "a" * 64
+    rid = make_run(store, h)
+    store.finish_run(rid, 3, [{"symbol": "X", "reason": "no_data"}], NOW)
+    rows = store.list_runs("screen", 5)
+    assert rows[0]["run_id"] == rid and rows[0]["skipped_count"] == 1 and rows[0]["profile_hash"] == h
+    assert store.list_runs("drop", 5) == [] and store.get_idea("i_nope") is None
+    store.conn.execute("INSERT INTO ticker_requests (symbol, state, first_requested_on, count) VALUES ('AAA','pending','2026-12-01',2)")
+    assert [r["symbol"] for r in store.list_requests("pending")] == ["AAA"] and store.get_request("AAA")["count"] == 2
+    ev = events.ticker_status("AAA", "rejected", "not_on_coverage", NOW)
+    assert store.decide_request("AAA", "rejected", "not_on_coverage", date(2026, 12, 5), ev, 10) is True
+    assert store.decide_request("AAA", "rejected", "x", date(2026, 12, 5), ev, 10) is False
+    r = store.get_request("AAA")
+    assert r["state"] == "rejected" and r["reason"] == "not_on_coverage"
+    assert store.outbox_counts()["queued"] == 1

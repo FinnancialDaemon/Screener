@@ -15,6 +15,7 @@ from typing import Protocol
 
 from .errors import ProfileError
 from .jobstore import PgJobMixin
+from .ownerstore import PgOwnerMixin
 from .profile import profile_hash
 
 ACTOR = "user:cli"
@@ -67,7 +68,7 @@ def pick_profile(rows: list[ProfileRow], ref: str) -> ProfileRow:
     raise ProfileError(f"no profile {ref or '(empty)'}")
 
 
-class PgStore(PgJobMixin):
+class PgStore(PgJobMixin, PgOwnerMixin):
     def __init__(self, conn):
         self.conn = conn
 

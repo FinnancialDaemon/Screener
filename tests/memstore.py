@@ -77,6 +77,7 @@ class MemoryJobStore(MemoryStore):
         self.lock_busy = False
         self.grades = []
         self.drops = []
+        self.requests = {}            # symbol -> {state, reason, first_requested_on, count, decided_on}
 
     def ensure_ready(self):
         pass
@@ -202,3 +203,31 @@ class MemoryJobStore(MemoryStore):
 
     def last_screen_asof(self):
         return max((r["as_of"] for r in self.runs if r["kind"] == "screen" and r["complete"]), default=None)
+
+    # ---- owner reads and the request queue (mirror ownerstore.PgOwnerMixin) ----
+    def list_runs(self, kind, limit):
+        rows = [r for r in self.runs if kind is None or r["kind"] == kind]
+        return [{**r, "skipped_count": len(r["skipped"])} for r in reversed(rows)][:limit]
+
+    def get_idea(self, idea_id):
+        return next((i for i in self.ideas if i["idea_id"] == idea_id), None)
+
+    def idea_grades(self, idea_id):
+        return sorted((g for g in self.grades if g["idea_id"] == idea_id), key=lambda g: g["horizon_days"])
+
+    def list_requests(self, state):
+        return sorted(({"symbol": k, **v} for k, v in self.requests.items() if state is None or v["state"] == state),
+                      key=lambda r: (r["first_requested_on"], r["symbol"]))
+
+    def get_request(self, symbol):
+        return {"symbol": symbol, **self.requests[symbol]} if symbol in self.requests else None
+
+    def decide_request(self, symbol, state, reason, today, event, cap):
+        from screener.outbox import check_event
+        check_event(event)
+        r = self.requests.get(symbol)
+        if r is None or r["state"] != "pending":
+            return False
+        r.update(state=state, reason=reason, decided_on=today)
+        self._queue(event, cap)
+        return True

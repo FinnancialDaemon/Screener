@@ -108,3 +108,12 @@ def test_a_fact_has_exactly_the_five_fields_eventhub_accepts():
         events.validate(f)
         with pytest.raises(EventError):
             events.validate({**f, "source": "screener"})
+
+
+def test_ticker_status_exact_keys():
+    e = events.ticker_status("XYZ", "rejected", "expired", T)
+    assert e["kind"] == "ticker_status" and e["subject"] == "XYZ" and e["ref"] == "XYZ:rejected"
+    assert e["payload"] == {"symbol": "XYZ", "status": "rejected", "reason": "expired"}
+    events.validate(e)
+    with pytest.raises(EventError):
+        events.ticker_status("XYZ", "pending", "x", T)

@@ -1,4 +1,4 @@
-"""The four Screener event kinds and EventHub's payload rules (screener.md section 8).
+"""The Screener event kinds and EventHub's payload rules (screener.md section 8).
 
 Payload values are strings of at most 512 characters, integers or booleans; no float; at most 16 keys; the key
 `text` is reserved for `message`; each kind has exactly the registered keys. `event_time` is ISO with a zone.
@@ -21,6 +21,7 @@ KEYS = {
     "idea_published": ("idea_id", "horizon", "strategy", "asset_class", "profile", "url"),
     "idea_graded": ("idea_id", "horizon_days", "excess_bp", "url"),
     "price_drop": ("price", "prev_close", "change_bp", "level", "quote_ts", "list"),
+    "ticker_status": ("symbol", "status", "reason"),      # A6, adopted in v2.0
 }
 
 
@@ -66,6 +67,13 @@ def price_drop(day: str, ticker: str, price: str, prev_close: str, change_bp: in
     return _event("price_drop", ticker, f"{day}:{ticker}:{level}", quote_time,
                   {"price": price, "prev_close": prev_close, "change_bp": change_bp, "level": level,
                    "quote_ts": quote_ts, "list": "priority"})
+
+
+def ticker_status(symbol: str, status: str, reason: str, decided_at: datetime) -> dict:
+    if status not in ("covered", "rejected"):
+        raise EventError("bad status")
+    return _event("ticker_status", symbol, f"{symbol}:{status}", decided_at,
+                  {"symbol": symbol, "status": status, "reason": reason})
 
 
 def validate(e: dict) -> None:

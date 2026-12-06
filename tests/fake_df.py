@@ -19,6 +19,7 @@ class FakeDF:
         self.earnings = []      # dicts
         self.truncated = False
         self.fail = None        # callable(path, query) -> status or None
+        self.symbols = []       # rows of /v1/symbols
         self.quotes = {}        # sym -> quote dict (price, prev_close, ts, ...)
         self.adjustments = []   # dicts with symbol, detected_at, ...
 
@@ -52,6 +53,8 @@ class FakeDF:
             st = self.fail(path, q)
             if st:
                 return st, {"code": "x"}
+        if path == "/v1/symbols":
+            return 200, {"symbols": self.symbols}
         if path == "/v1/health":
             return 200, {"status": "ok"}
         if path.startswith("/v1/lists/"):
