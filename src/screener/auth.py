@@ -143,9 +143,10 @@ class TokenService:
             self.repo.add_audit(now, token_id, "create", None, None)
         return token_id, f"{PREFIX}_{token_id}_{secret}"
 
-    def verify(self, token, required_scope=None) -> TokenRow:
+    def verify(self, token, required_scope=None, *, anonymous: bool = False) -> TokenRow:
         """The token's row, or AuthError. Failures of a token whose id exists are audited (no endpoint); a malformed or
-        unknown token is not (nothing identifies it, and the table must not grow with noise)."""
+        unknown token is not (nothing identifies it, and the table must not grow with noise). With `anonymous` (the ticker-request
+        POST) the refusal is audited without the token id."""
         parsed = parse_token(token)
         if parsed is None:
             raise AuthError("invalid token")
@@ -161,7 +162,7 @@ class TokenService:
             ok = hmac.compare_digest(digest, row.prev_sha256)
 
         def deny(public: str, action: str):
-            self.repo.add_audit(now, token_id, action, None, 401 if action != "denied_scope" else 403)
+            self.repo.add_audit(now, None if anonymous else token_id, action, None, 401 if action != "denied_scope" else 403)
             raise AuthError(public, token_id=token_id)
 
         if not ok:

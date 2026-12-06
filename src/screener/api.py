@@ -328,7 +328,7 @@ class ScreenerApp:
 
     def _verify(self, session, token, route, key):
         try:
-            return session.tokens.verify(token, required_scope=route.scope)
+            return session.tokens.verify(token, required_scope=route.scope, anonymous=route.anonymous)
         except AuthError as e:
             message = e.reason
             if message.startswith("missing scope"):

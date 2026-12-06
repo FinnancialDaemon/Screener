@@ -283,3 +283,17 @@ def test_pg_read_store_and_routes(pg):
         [("ABC", "pending", 2, __import__("datetime").date(2026, 12, 5))]
     assert get(app, "/v1/ticker-requests?symbols=ABC,XYZ", read).body["requests"][1]["status"] == "unknown"
     assert pg.execute("SELECT count(*) FROM token_audit WHERE endpoint LIKE 'POST%%' AND token_id IS NOT NULL").fetchone()[0] == 0
+
+
+def test_ticker_post_leaves_no_token_id_even_when_the_token_is_refused(env):
+    """The route is anonymous: no audit row of a POST /v1/ticker-requests may carry a token id, refused or not."""
+    app, svc, repo, data, read, req, clock = env
+    data.limits = {"per_token_per_day": 5, "max_pending": 5}
+    before = len(repo.audit)
+    secret_id = req.split("_")[1]
+    bad = f"sc_{secret_id}_{'0' * 64}"
+    assert post(app, bad, {"symbol": "ABC"}).status == 401                       # right id, wrong secret
+    svc.revoke("requester")
+    assert post(app, req, {"symbol": "ABC"}).status == 401                       # revoked
+    new = [a for a in repo.audit[before:] if a[1] != "revoke"]
+    assert new and all(a[0] is None for a in new), new
