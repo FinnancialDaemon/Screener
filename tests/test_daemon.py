@@ -132,3 +132,13 @@ def test_token_rotate_and_audit_cli(tmp_path):
     assert h.run("tokens", "audit") == 0 and any("rotate" in line for line in h.out)
     assert all(old.split("_")[2] not in line and new.split("_")[2] not in line for line in h.out)
     assert h.run("tokens", "audit", "--failed", "--limit", "5") == 0
+
+
+def test_token_rotate_revoked_and_audit_limit_refusals(tmp_path):
+    h = Harness(tmp_path)
+    h.run("tokens", "create", "desk")
+    h.run("tokens", "revoke", "desk")
+    h.out.clear()
+    assert h.run("tokens", "rotate", "desk") == 1 and "revoked" in h.out[-1]
+    assert h.run("tokens", "audit", "--limit", "0") == 1
+    assert h.run("tokens", "rotate", "desk", "--grace", "soon") == 1
