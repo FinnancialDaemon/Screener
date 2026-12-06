@@ -72,14 +72,18 @@ def _steps(r, feeder, hub, out, cap) -> int:
         out(f"{today}: already done")
         return EXIT_OK
 
-    pending = []
+    pending, skipped = [], []
     for i in store.grading_candidates():
-        for h in body["pipelines"][PIPELINE[i["horizon_class"]]]["horizons"]:
+        pipe = body["pipelines"].get(PIPELINE[i["horizon_class"]])
+        if pipe is None:                 # the profile has no horizons for this class: say so, never guess some
+            skipped.append({"idea_id": i["idea_id"], "horizon_days": None, "reason": "no_horizons"})
+            continue
+        for h in pipe["horizons"]:
             if h not in i["graded"]:
                 pending.append((i, h))
     tickers_all = len({i["ticker"] for i, _ in pending})
     r.begin(today, tickers_all)
-    skipped, due = [], []
+    due = []
     series: dict[str, dict[str, dict]] = {}
     if pending:
         first = min(i["as_of"] for i, _ in pending).isoformat()
@@ -151,7 +155,7 @@ def _steps(r, feeder, hub, out, cap) -> int:
             out(f"  {row['idea_id']} h={row['horizon_days']} end={row['as_of_end']} excess={row['excess_pct']}")
         return EXIT_OK
     n = store.complete_grade(r.run_id, out_rows, read, skipped, now, cap)
-    out(f"{today}: graded, {n} new grade(s), {len(skipped)} pair(s) skipped, {len(pending) - n - len(skipped)} not yet due "
+    out(f"{today}: graded, {n} new grade(s), {len(skipped)} pair(s) skipped, {len(pending) - n - sum(1 for k in skipped if k['horizon_days'] is not None)} not yet due "
         f"(profile {P.name} v{P.version})")
     _drain(store, hub, out)
     return EXIT_OK

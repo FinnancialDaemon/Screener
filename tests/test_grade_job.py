@@ -216,3 +216,16 @@ def test_cli_missing_settings_exit_4(tmp_path):
         e.store.put_profile(e.profile.body, T0)
         e.store.activate(e.profile.hash, T0)
         assert go(e, "grade") == 4 and e.store.runs == [] and "settings unset" in e.text()
+
+
+def test_idea_of_a_pipeline_the_profile_no_longer_has_is_skipped_not_a_crash(tmp_path):
+    with mk(tmp_path) as e:
+        body = copy.deepcopy(e.profile.body)
+        del body["pipelines"]["longterm"]                         # optional key; older LONG_TERM ideas stay in the database
+        e.profile = ProfileRow("swing_a", 2, profile_hash(body), body, T0, True)
+        idea(e, ticker="AAA", horizon_class="LONG_TERM", n=2)
+        e.clock.set(NOW)
+        assert go_grade(e) == 0
+        assert [g["idea_id"] for g in e.store.grades] == ["i_0000000000000001"]
+        assert e.store.runs[-1]["complete"] and e.store.runs[-1]["skipped"] == [
+            {"idea_id": "i_0000000000000002", "horizon_days": None, "reason": "no_horizons"}]
