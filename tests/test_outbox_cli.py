@@ -59,3 +59,11 @@ def test_status_shows_profile_outbox_and_last_as_of(tmp_path):
 def test_status_without_profile_or_database_still_works(tmp_path):
     with Env(tmp_path) as e:
         assert go(e, "status") == 0 and "profile: none active" in e.text()
+
+
+def test_outbox_drain_does_not_invent_a_timeout(tmp_path):
+    with Env(tmp_path) as e:
+        configure(e)
+        del e.store.settings["http.timeout_s"]
+        queue(e)
+        assert go(e, "outbox", "drain") == 4 and "http.timeout_s" in e.text() and len(e.store.outbox) == 2 and e.hub.requests == []

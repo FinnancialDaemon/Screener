@@ -101,11 +101,11 @@ def outbox_cmd(args, store, out) -> int:
         out(f"queued: {counts['queued']}  rejected: {counts['rejected']}  capped: {counts['capped']}")
         return EXIT_OK
     have = store.get_settings()
-    missing = [k for k in ("eventhub.url", "eventhub.token_file") if k not in have]
+    missing = [k for k in ("eventhub.url", "eventhub.token_file", "http.timeout_s") if k not in have]
     if missing:
         out("outbox drain did nothing: settings unset: " + ", ".join(missing) + " (screener config set KEY VALUE)")
         return EXIT_NO_POLICY
-    hub = _hub({**have, "http.timeout_s": have.get("http.timeout_s", "10")}, out)
+    hub = _hub(have, out)
     if hub is None:
         return EXIT_NO_POLICY
     res = outbox.drain(store, hub)
