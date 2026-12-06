@@ -82,6 +82,10 @@ class PgStore(PgJobMixin):
         except pgerr.UndefinedTable:
             return []
 
+    def schema_version(self) -> int | None:
+        r = self._rows("SELECT max(version) FROM schema_version")
+        return r[0][0] if r else None
+
     # profiles -------------------------------------------------------------------------------------------------
     def list_profiles(self) -> list[ProfileRow]:
         active = self._active_hash()

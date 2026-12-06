@@ -6,6 +6,7 @@ daemon and token commands.
     config set KEY VALUE [--reason TEXT] | unset KEY [--reason TEXT] | show
     run | grade | drop [--dry-run]    exit 4 when no profile is active or settings are unset (nothing is written)
     outbox status | drain
+    doctor                         read-only checks; 0 ok, 3 database or DataFeeder unreachable, else 1 when a check failed
 
 The profile and the settings are the owner's politics: they change only here, every change appends a history row, and no
 command invents a value. `REF` is `name`, `name@version` or a hash prefix. No command takes a secret as an argument.
@@ -20,7 +21,7 @@ import sys
 import time
 from pathlib import Path
 
-from . import config, jobs_cmd, serve_cmds, settings
+from . import config, doctor, jobs_cmd, serve_cmds, settings
 from .clock import SystemClock
 from .errors import (EXIT_FAILED, EXIT_NO_POLICY, EXIT_OK, EXIT_UNAVAILABLE, EXIT_USAGE, ConfigError, DatabaseError,
                      ProfileError, ScreenerError)
@@ -82,6 +83,7 @@ def build_parser() -> argparse.ArgumentParser:
     jobs_cmd.add_run_parser(fs)
     jobs_cmd.add_job_parsers(fs)
     serve_cmds.add_parsers(fs)
+    fs.add_parser("doctor", help="read-only checks of the database, token files, DataFeeder, lists and profile")
     return p
 
 
@@ -240,6 +242,8 @@ def run(args, instance, *, out, clock, factory) -> int:
             return _config(args, factory, instance, clock, out)
         if args.cmd in serve_cmds.DAEMON_CMDS or args.cmd in serve_cmds.TOKEN_CMDS:
             return serve_cmds.dispatch(args, instance, out=out, clock=clock, factory=factory)
+        if args.cmd == "doctor":
+            return doctor.doctor(instance, factory, out)
         if args.cmd == "outbox":
             return _outbox(args, factory, instance, out)
         return _job(args, factory, instance, clock, out)

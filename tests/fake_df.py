@@ -52,6 +52,8 @@ class FakeDF:
             st = self.fail(path, q)
             if st:
                 return st, {"code": "x"}
+        if path == "/v1/health":
+            return 200, {"status": "ok"}
         if path.startswith("/v1/lists/"):
             name = path.rsplit("/", 1)[1]
             if name not in self.lists:
