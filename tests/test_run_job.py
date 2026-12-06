@@ -223,3 +223,27 @@ def test_pacing_sleeps_when_over_the_per_minute_cap(tmp_path):
         assert slept == []
         c.list("universe")
         assert slept == [60]
+
+
+# ---- unexpected failures are recorded, never leaked -----------------------------------------------------------------
+def test_unexpected_exception_is_recorded_as_internal_error_without_its_text(tmp_path):
+    with Env(tmp_path) as e:
+        def boom(*a, **k):
+            raise RuntimeError("secret-detail postgresql://u:pw@h/db")
+        e.store.complete_screen = boom
+        assert e.run() == 1
+        assert e.store.runs[-1]["complete"] is False and e.store.runs[-1]["error"] == "internal_error"
+        assert "secret-detail" not in e.text() and "pw@h" not in e.text()
+        assert e.store.ideas == [] and e.store.locked == set()
+
+
+def test_database_error_mid_run_is_a_database_unavailable_exit(tmp_path):
+    import psycopg
+    from screener.errors import DatabaseError
+    with Env(tmp_path) as e:
+        def gone(*a, **k):
+            raise psycopg.OperationalError("connection to host=h password=pw lost")
+        e.store.complete_screen = gone
+        with pytest.raises(DatabaseError):
+            e.run()
+        assert e.store.locked == set()

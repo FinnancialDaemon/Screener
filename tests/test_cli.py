@@ -279,3 +279,22 @@ def test_pgstore_contract(pg):  # noqa: F811
                     ("outbox.cap", "6", None, "user:cli", None)]
     with pytest.raises(psycopg.Error, match="append-only"):
         pg.execute("DELETE FROM settings_history")
+
+
+def test_unexpected_exception_prints_a_fixed_line_and_exits_1(tmp_path):
+    out = []
+
+    def factory(inst, create):
+        raise RuntimeError("boom postgresql://u:hunter2@h/db")
+    assert cli.main(["--home", str(tmp_path), "profile", "list"], out.append, clock=CLOCK, store_factory=factory) == 1
+    assert out == ["error: internal_error"]
+
+
+def test_driver_error_prints_a_fixed_line_and_exits_3(tmp_path):
+    import psycopg
+    out = []
+
+    def factory(inst, create):
+        raise psycopg.OperationalError("connection to host=h password=hunter2 failed")
+    assert cli.main(["--home", str(tmp_path), "profile", "list"], out.append, clock=CLOCK, store_factory=factory) == 3
+    assert out == ["error: database_unavailable"]

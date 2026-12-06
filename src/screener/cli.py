@@ -249,6 +249,13 @@ def run(args, instance, *, out, clock, factory) -> int:
     except ScreenerError as e:
         out(f"error: {e.reason or e.code}")
         return EXIT_FAILED
+    except Exception as e:  # noqa: BLE001 - never a traceback or driver text (it can hold a DSN or a token)
+        import psycopg
+        if isinstance(e, psycopg.Error):
+            out("error: database_unavailable")
+            return EXIT_UNAVAILABLE
+        out("error: internal_error")
+        return EXIT_FAILED
 
 
 def main(argv=None, out=lambda text="": print(text, flush=True), *, clock=None, sleep=time.sleep, store_factory=None) -> int:

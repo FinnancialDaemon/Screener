@@ -15,7 +15,7 @@ from decimal import Decimal
 from zoneinfo import ZoneInfo
 
 from . import events, outbox, snapshot
-from .errors import (EXIT_FAILED, EXIT_OK, EXIT_UNAVAILABLE, FeederError, FeederNotFound, ScreenerError)
+from .errors import (EXIT_FAILED, EXIT_OK, EXIT_UNAVAILABLE, DatabaseError, FeederError, FeederNotFound, ScreenerError)
 
 NY = ZoneInfo("America/New_York")
 EARNINGS_DAYS = 40                    # calendar window ahead of D (spec W = 40, route maximum 93)
@@ -139,6 +139,16 @@ def guarded(r, out, fn) -> int:
             raise
         out(f"run failed: internal_error ({e.code})")
         r.fail("internal_error")
+        return EXIT_FAILED
+    except Exception as e:  # noqa: BLE001 - nothing unexpected may leave a run unrecorded or print driver/exception text
+        import psycopg
+        if isinstance(e, psycopg.Error):
+            raise DatabaseError("database_unavailable") from None      # the CLI maps it to exit 3 without driver text
+        out("run failed: internal_error")
+        try:
+            r.fail("internal_error")
+        except psycopg.Error:
+            raise DatabaseError("database_unavailable") from None
         return EXIT_FAILED
 
 
