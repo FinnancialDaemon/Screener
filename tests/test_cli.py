@@ -298,3 +298,13 @@ def test_driver_error_prints_a_fixed_line_and_exits_3(tmp_path):
         raise psycopg.OperationalError("connection to host=h password=hunter2 failed")
     assert cli.main(["--home", str(tmp_path), "profile", "list"], out.append, clock=CLOCK, store_factory=factory) == 3
     assert out == ["error: database_unavailable"]
+
+
+@pytest.mark.parametrize("key", ["requests.per_token_per_day", "requests.max_pending", "requests.expiry_days", "requests.min_bars"])
+def test_request_limits_can_be_set_by_the_owner_and_have_no_defaults(h, key):
+    """Ticker requests are adopted (v2.0): the limits are the owner's numbers, settable at the CLI, unset until then."""
+    assert h.run("config", "show") == 0 and f"{key}" in h.text() and h.store.settings == {}
+    assert h.run("config", "set", key, "7") == 0 and h.store.settings == {key: "7"}
+    for bad in ("0", "-1", "1.5", "x"):
+        assert h.run("config", "set", key, bad) == 1
+    assert h.store.settings == {key: "7"}

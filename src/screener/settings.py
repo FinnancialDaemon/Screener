@@ -11,9 +11,11 @@ LOOPBACK = {"127.0.0.1", "localhost", "::1"}
 URL_KEYS = ("datafeeder.url", "newsfeeder.url", "eventhub.url")
 FILE_KEYS = ("datafeeder.token_file", "newsfeeder.token_file", "eventhub.token_file")
 # key -> (low, high) inclusive. The call cap stays below the read token's 120 per minute (DataFeeder API).
-INT_KEYS = {"http.timeout_s": (1, 300), "http.max_calls_per_minute": (1, 119), "outbox.cap": (1, 1_000_000)}
+INT_KEYS = {"http.timeout_s": (1, 300), "http.max_calls_per_minute": (1, 119), "outbox.cap": (1, 1_000_000),
+            # ticker requests (A6, adopted in v2.0): the owner's limits, no defaults; 1 is the mechanical floor (0 would disable)
+            "requests.per_token_per_day": (1, 1_000_000), "requests.max_pending": (1, 1_000_000),
+            "requests.expiry_days": (1, 100_000), "requests.min_bars": (1, 100_000)}
 KEYS = URL_KEYS + FILE_KEYS + tuple(INT_KEYS)
-PENDING_PREFIXES = ("ticker_requests.", "requests.")        # PENDING A6: refused until the owner answers
 REQUIRED_BY_JOBS = ("datafeeder.url", "datafeeder.token_file", "http.timeout_s", "http.max_calls_per_minute", "outbox.cap")
 
 
@@ -30,8 +32,6 @@ def _url(key: str, value: str) -> str:
 
 def validate_setting(key: str, value: str) -> str:
     """The normalised value, or ConfigError. Token files are only named here (their mode is checked when used)."""
-    if key.startswith(PENDING_PREFIXES):
-        raise ConfigError(f"{key}: ticker requests are PENDING A6 (owner decision); nothing is stored")
     if key not in KEYS:
         raise ConfigError(f"unknown key {key!r}; keys: {', '.join(KEYS)}")
     value = value.strip()
