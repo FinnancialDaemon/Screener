@@ -133,10 +133,12 @@ def test_reads_carry_end_and_asof_and_later_revision_is_ignored(tmp_path):
         assert top["ticker"] == "S099" and str(top["reference_price"]) == "106.900000"        # not 500
         # the stored bars_as_of re-derives the same snapshot, even after yet another revision
         e.df.add("S099", D.isoformat(), 777, "2026-12-03T00:00:00Z")
-        bars = e.feeder().bars(["S099"], end="2026-12-01", limit=70, asof=top["snapshot"]["bars_as_of"])["S099"]
+        bench = e.profile.body["eod"]["benchmark"]
+        got = e.feeder().bars(["S099", bench], end="2026-12-01", limit=snapshot.MIN_HISTORY, asof=top["snapshot"]["bars_as_of"])
+        bars = got["S099"]
         again = snapshot.build_snapshot(bars, D, None if top["snapshot"]["next_earnings_date"] is None else date.fromisoformat(
             top["snapshot"]["next_earnings_date"]), e.profile.body["snapshot"], top["snapshot"]["bars_as_of"],
-            top["snapshot"]["quality"], data_refs=tuple(top["snapshot"]["data_refs"]))
+            top["snapshot"]["quality"], data_refs=tuple(top["snapshot"]["data_refs"]), bench_bars=got[bench])
         assert again == top["snapshot"]
 
 
@@ -323,3 +325,14 @@ def test_profile_without_a_list_name_is_refused_with_exit_4_and_says_what_is_mis
         del e.profile.body["pipelines"]["swing"]["universe_list"]
         assert e.run() == 4 and "pipelines.swing.universe_list" in e.text()
         assert e.store.runs == [] and e.store.ideas == [] and e.feed.requests == []
+
+
+def test_earliest_confirmed_earnings_pure_rule():
+    items = [
+        {"symbol": "AAA", "report_date": "2026-12-04", "confirmed": False},        # earliest, but unconfirmed: ignored
+        {"symbol": "AAA", "report_date": "2026-12-11", "confirmed": True},
+        {"symbol": "AAA", "report_date": "2026-12-09T00:00:00Z", "confirmed": True},  # earliest confirmed wins
+        {"symbol": "BBB", "report_date": "2026-12-08", "confirmed": False},        # only unconfirmed: no date at all
+        {"symbol": "CCC", "report_date": "2026-12-10"},                              # no flag: not confirmed
+    ]
+    assert jobs.earliest_confirmed(items) == {"AAA": date(2026, 12, 9)}

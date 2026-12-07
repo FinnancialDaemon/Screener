@@ -114,3 +114,86 @@ def test_boolean_filter():
     v = {**s, **sn.derive(s, date(2026, 12, 4), ())}
     assert sn.passes({"field": "earnings_within_15_sessions", "op": "==", "value": True}, v) is True
     assert sn.passes({"field": "earnings_within_15_sessions", "op": "!=", "value": True}, v) is False
+
+
+# ---- radar port: additive keys (radar-to-screener.md items 1-3; hand-computed, Decimal) ------------------------------------
+NEW_KEYS = ("excess_20_pp", "excess_60_pp", "close_over_sma200_bp", "sma50_over_sma200", "range_52w_pos",
+            "drawdown_60d_pct", "drawdown_52w_pct", "return_5d_pct", "move_3d_atr")
+
+
+def day(i):
+    return "d%04d" % i          # sortable stand-in; the join is by the ts text, only equality matters
+
+
+def series(closes, hi=None, lo=None):
+    return [bar(day(i), (hi or {}).get(i, c + 1), (lo or {}).get(i, c - 1), c) for i, c in enumerate(closes)]
+
+
+def snap_of(bars, bench=None):
+    return sn.build_snapshot(bars, date(2026, 12, 4), None, PARAMS, "t", "ok", bench_bars=bench)
+
+
+def test_new_keys_are_in_the_closed_set_and_the_filter_vocabulary():
+    assert set(NEW_KEYS) <= sn.SNAPSHOT_KEYS and set(NEW_KEYS) <= sn.NUMERIC_FIELDS
+    assert "market_cap_usd" not in sn.SNAPSHOT_KEYS
+    s = snap_of(ATR_BARS)
+    assert set(s) == sn.SNAPSHOT_KEYS
+
+
+def test_excess_is_return_minus_benchmark_over_the_same_joined_sessions():
+    sym = series([100 + i for i in range(22)])
+    bench = series([200] * 21 + [220])
+    s = snap_of(sym, bench)
+    # sym 121 / 101 - 1 = 19.8020 %, bench 220 / 200 - 1 = 10 %  -> 9.8020 pp
+    assert s["excess_20_pp"] == "9.8020" and s["excess_60_pp"] is None
+    # a benchmark session missing at index 5 shifts the joined window: 121/100 - 1 = 21 %, bench 10 % -> 11.0000
+    gap = [b for b in bench if b["ts"] != day(5)]
+    assert snap_of(sym, gap)["excess_20_pp"] == "11.0000"
+
+
+def test_excess_is_null_without_the_benchmark_bar_of_the_last_session_or_without_a_benchmark():
+    sym = series([100 + i for i in range(22)])
+    assert snap_of(sym, series([200] * 21))["excess_20_pp"] is None      # benchmark lacks the last session
+    assert snap_of(sym)["excess_20_pp"] is None
+    assert snap_of(sym, series([200] * 22)[:15])["excess_20_pp"] is None
+
+
+def test_sma200_keys_and_the_199_bar_null():
+    s = snap_of(series(list(range(1, 201))))
+    # sma200 = 100.5, sma50 = mean(151..200) = 175.5, close 200
+    assert s["close_over_sma200_bp"] == "9900.50" and s["sma50_over_sma200"] == "1.7463"
+    short = snap_of(series(list(range(2, 201))))                           # 199 bars
+    assert short["close_over_sma200_bp"] is None and short["sma50_over_sma200"] is None
+    v = {**short, **sn.derive(short, date(2026, 12, 4), ())}
+    assert sn.passes({"field": "close_over_sma200_bp", "op": ">", "value": "0"}, v) is False   # null counts false
+    assert sn.passes({"field": "close_over_sma200_bp", "op": "<=", "value": "0"}, v) is False
+
+
+def test_range_drawdown_return_and_move_3d_atr_hand_computed():
+    s = snap_of(series([100] * 251 + [90], hi={100: 120}))
+    # hi52 120, lo52 89 (last bar low), hi60 101 (the 120 is older than 60 bars)
+    assert s["range_52w_pos"] == "0.0323"            # (90 - 89) / (120 - 89)
+    assert s["drawdown_52w_pct"] == "25.0000"        # (1 - 90/120) * 100
+    assert s["drawdown_60d_pct"] == "10.8911"        # (1 - 90/101) * 100
+    assert s["return_5d_pct"] == "-10.0000"          # 90 / 100 - 1
+    # TR of the last three bars: 2, 2, max(2, |91-100|, |89-100|) = 11 -> ATR 5; move 90 - 100 = -10
+    assert s["move_3d_atr"] == "-2.0000"
+
+
+def test_range_keys_need_their_full_windows():
+    base = [100] * 250 + [90]
+    s251 = snap_of(series(base))
+    assert s251["range_52w_pos"] is None and s251["drawdown_52w_pct"] is None and s251["drawdown_60d_pct"] is not None
+    s59 = snap_of(series([100] * 58 + [90]))
+    assert s59["drawdown_60d_pct"] is None and s59["return_5d_pct"] is not None
+    assert snap_of(ATR_BARS)["return_5d_pct"] is None                       # 5 bars: no close 5 sessions back
+
+
+def test_move_3d_atr_uses_the_existing_mean_true_range():
+    # closes 9 10 11 12 11.5: move over 3 sessions = 11.5 - 10 = 1.5; ATR(3) = 7/3 -> 0.642857
+    assert snap_of(ATR_BARS)["move_3d_atr"] == "0.6429"
+
+
+def test_range_with_a_flat_span_is_null_not_a_division_error():
+    flat = [bar(day(i), 5, 5, 5) for i in range(252)]
+    assert snap_of(flat)["range_52w_pos"] is None

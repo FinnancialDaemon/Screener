@@ -64,6 +64,17 @@ def _rank_key(order: str, value):
     return (value is None, 0 if value is None else (-value if order == "desc" else value))
 
 
+def earliest_confirmed(items: list) -> dict:
+    """symbol -> earliest report date among entries with confirmed true; unconfirmed (or unflagged) entries are ignored."""
+    out: dict = {}
+    for it in items:
+        if it.get("confirmed") is True:
+            d = date.fromisoformat(str(it["report_date"])[:10])
+            if it["symbol"] not in out or d < out[it["symbol"]]:
+                out[it["symbol"]] = d
+    return out
+
+
 def screen_candidates(profile_body: dict, as_of: date, pipeline_lists: dict, bars: dict, next_earn: dict, bars_as_of: str,
                       quality: str, refs: list, news=None):
     """Pure. `pipeline_lists` maps each enabled pipeline to the symbols of its own list; a strategy only ever sees its own
@@ -88,7 +99,7 @@ def screen_candidates(profile_body: dict, as_of: date, pipeline_lists: dict, bar
             continue
         try:
             snap = snapshot.build_snapshot(b, as_of, next_earn.get(sym), p["snapshot"], bars_as_of, quality,
-                                           data_refs=tuple(refs))
+                                           data_refs=tuple(refs), bench_bars=bars.get(p["eod"]["benchmark"]))
         except ScreenerError:
             skipped.append({"symbol": sym, "reason": "insufficient_history"})
             continue
@@ -304,18 +315,13 @@ def _steps(r, feeder, hub, out, cap, override, allow_reprofile=False, news=None)
     r.begin(D, len(symbols))
     feeder.reset_trace()
     bars_as_of = asof_text(T0)
-    lookback = max(body["eod"]["min_bars"], body["snapshot"]["ema_slow"] + 10, 60)
+    lookback = max(body["eod"]["min_bars"], body["snapshot"]["ema_slow"] + 10, 60, snapshot.MIN_HISTORY)
     bars = feeder.bars(symbols, end=D.isoformat(), limit=lookback, asof=bars_as_of)
     cal = feeder.earnings_calendar((D + timedelta(days=1)).isoformat(), (D + timedelta(days=EARNINGS_DAYS)).isoformat(),
                                    limit=EARNINGS_LIMIT)
     if cal["truncated"]:
         raise _Stop("earnings_truncated", EXIT_FAILED)
-    next_earn: dict = {}
-    for it in cal["items"]:
-        if it.get("confirmed") is True:
-            d = date.fromisoformat(str(it["report_date"])[:10])
-            if it["symbol"] not in next_earn or d < next_earn[it["symbol"]]:
-                next_earn[it["symbol"]] = d
+    next_earn = earliest_confirmed(cal["items"])
     refs = feeder.refs[:8]
     quality = worst_quality(feeder.qualities)
     count = None
