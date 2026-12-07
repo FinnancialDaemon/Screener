@@ -9,7 +9,7 @@ from __future__ import annotations
 import json
 import re
 import time
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 
 from . import coverage, events, jobs_cmd
@@ -26,6 +26,9 @@ def add_parsers(fs) -> None:
     rl = r.add_parser("list", help="newest first")
     rl.add_argument("--kind", choices=RUN_KINDS)
     rl.add_argument("--limit", type=int, help=f"default {DEFAULT_LIMIT}, at most {MAX_LIMIT}")
+    rp = r.add_parser("prune", help="delete finished drop runs older than a window the owner names (manual; never automatic)")
+    rp.add_argument("--kind", required=True, help="only `drop` is accepted")
+    rp.add_argument("--older-than", required=True, metavar="Nd", help="whole days, for example 30d; there is no default")
     i = fs.add_parser("ideas", help="stored ideas").add_subparsers(dest="ideas_cmd", required=True)
     i.add_parser("show", help="one idea with its snapshot and grades").add_argument("id")
     q = fs.add_parser("requests", help="ticker requests (the owner's queue)").add_subparsers(dest="requests_cmd", required=True)
@@ -55,7 +58,26 @@ def _symbol(text: str) -> str:
     return text
 
 
-def _runs(args, store, out) -> int:
+PRUNE_DAYS = re.compile(r"^([1-9][0-9]{0,5})d\Z")
+
+
+def _prune(args, store, clock, out) -> int:
+    """screener.md 9: refuses unless --kind drop. Only finished, error-free runs without a `drops` row are deleted; the age is
+    the owner's argument (no default)."""
+    if args.kind != "drop":
+        raise ScreenerError("runs prune refuses every kind but drop")
+    m = PRUNE_DAYS.match(args.older_than)
+    if not m:
+        raise ScreenerError("--older-than must be whole days like 30d (1 or more)")
+    cutoff = clock.now() - timedelta(days=int(m.group(1)))
+    gone, kept = store.prune_runs("drop", cutoff)
+    out(f"pruned {gone} drop run(s) older than {m.group(1)}d; {kept} kept because a drop row references them")
+    return EXIT_OK
+
+
+def _runs(args, store, clock, out) -> int:
+    if args.runs_cmd == "prune":
+        return _prune(args, store, clock, out)
     limit = DEFAULT_LIMIT if args.limit is None else args.limit
     if not 1 <= limit <= MAX_LIMIT:
         raise ScreenerError(f"--limit must be 1 to {MAX_LIMIT}")
@@ -147,7 +169,7 @@ def _coverage(store, clock, out) -> int:
 
 def owner_cmd(args, store, clock, out) -> int:
     if args.cmd == "runs":
-        return _runs(args, store, out)
+        return _runs(args, store, clock, out)
     if args.cmd == "ideas":
         return _idea(args, store, out)
     if args.cmd == "requests":

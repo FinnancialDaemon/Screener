@@ -261,3 +261,23 @@ def test_owner_store_reads_and_request_decisions_pg(store):
     r = store.get_request("AAA")
     assert r["state"] == "rejected" and r["reason"] == "not_on_coverage"
     assert store.outbox_counts()["queued"] == 1
+
+
+def test_prune_runs_keeps_runs_a_drop_row_references_pg(store):
+    from datetime import timedelta
+    h = "b" * 64
+    store.conn.execute("INSERT INTO profiles (name, version, hash, body) VALUES ('p', 1, %s, '{}')", (h,))
+    old = NOW - timedelta(days=40)
+    ids = {}
+    for name in ("clean", "with_drop", "failed", "open", "young", "screen"):
+        ids[name] = store.begin_run("screen" if name == "screen" else "drop", h, D, NOW if name == "young" else old, None, 1)
+    for n in ("clean", "with_drop", "young", "screen"):
+        store.finish_run(ids[n], 1, [], old)
+    store.fail_run(ids["failed"], "feeder_unavailable", old)
+    store.conn.execute("INSERT INTO drops (ticker, date, level, price, prev_close, change_bp, quote_ts, run_id) "
+                       "VALUES ('A', %s, 300, 1, 1, -300, 'x', %s)", (D, ids["with_drop"]))
+    assert store.prune_runs("drop", NOW - timedelta(days=30)) == (1, 1)
+    left = {r[0] for r in store.conn.execute("SELECT run_id FROM runs").fetchall()}
+    assert left == {ids[n] for n in ("with_drop", "failed", "open", "young", "screen")}
+    assert store.conn.execute("SELECT count(*) FROM drops").fetchone()[0] == 1
+    assert store.prune_runs("drop", NOW - timedelta(days=30)) == (0, 1)

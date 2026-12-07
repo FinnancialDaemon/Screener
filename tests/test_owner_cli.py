@@ -149,3 +149,53 @@ def test_coverage_missing_universe_list_and_feeder_down(tmp_path):
         e.df.lists["universe"] = ["NEWC"]
         e.df.fail = lambda path, q: 503
         assert go(e, "coverage") == 3
+
+
+# ---- runs prune (screener.md sections 5 and 9) ----------------------------------------------------------------------
+def seed_prune(e):
+    """T0 is 2026-12-02 15:00Z. Ids: 1 screen(old) 2 drop old done 3 drop old with a drop row 4 drop old failed
+    5 drop old unfinished 6 drop recent done 7 drop done just inside 30d."""
+    s = e.store
+    t = lambda day: datetime(2026, 11, day, 16, tzinfo=timezone.utc)
+    s.begin_run("screen", "h" * 64, D0, t(1), None, 3)
+    for day in (1, 1, 1, 1, 30, 2):
+        s.begin_run("drop", "h" * 64, D0, t(day), None, 1)
+    for rid in (2, 3, 6, 7):
+        s.finish_run(rid, 1, [], t(1))
+    s.fail_run(4, "feeder_unavailable", t(1))
+    s.drops.append({"ticker": "AAA", "date": D0, "level": 300, "run_id": 3})
+
+
+def test_prune_deletes_only_finished_clean_drop_runs_without_drops_older_than_n_days(tmp_path):
+    with mk(tmp_path) as e:
+        configure(e)
+        seed_prune(e)
+        assert go(e, "runs", "prune", "--kind", "drop", "--older-than", "30d") == 0
+        kept = {r["run_id"] for r in e.store.runs}
+        assert kept == {1, 3, 4, 5, 6, 7}                 # 7 started 30 days less one hour ago: not older than 30d
+        assert "pruned 1 drop run(s)" in e.out[-1] and "1 kept" in e.out[-1]         # run 3 is referenced by a drop
+        assert len(e.store.drops) == 1 and e.hub.requests == []
+
+
+def test_prune_boundary_is_strict_and_a_young_window_deletes_nothing(tmp_path):
+    with mk(tmp_path) as e:
+        configure(e)
+        seed_prune(e)
+        assert go(e, "runs", "prune", "--kind", "drop", "--older-than", "1d") == 0
+        assert {2, 7}.isdisjoint({r["run_id"] for r in e.store.runs})
+        e.out.clear()
+        assert go(e, "runs", "prune", "--kind", "drop", "--older-than", "1d") == 0 and "pruned 0 drop run(s)" in e.out[-1]
+
+
+def test_prune_refuses_other_kinds_missing_or_bad_arguments_and_deletes_nothing(tmp_path):
+    with mk(tmp_path) as e:
+        configure(e)
+        seed_prune(e)
+        n = len(e.store.runs)
+        assert go(e, "runs", "prune", "--kind", "screen", "--older-than", "30d") == 1 and "drop" in e.out[-1]
+        assert go(e, "runs", "prune", "--kind", "grade", "--older-than", "30d") == 1
+        assert go(e, "runs", "prune", "--older-than", "30d") == 2                    # --kind is required
+        assert go(e, "runs", "prune", "--kind", "drop") == 2                         # no default retention: the owner names it
+        for bad in ("0d", "30", "d", "-3d", "1.5d", "30h", "99999999999d"):
+            assert go(e, "runs", "prune", "--kind", "drop", f"--older-than={bad}") == 1
+        assert len(e.store.runs) == n

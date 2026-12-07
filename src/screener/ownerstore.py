@@ -31,6 +31,17 @@ class PgOwnerMixin:
         where, args = ("WHERE kind = %s", [kind]) if kind else ("", [])
         return self._dicts(f"SELECT {RUN_COLS} FROM runs {where} ORDER BY run_id DESC LIMIT %s", (*args, limit))
 
+    def prune_runs(self, kind: str, cutoff) -> tuple[int, int]:
+        """Delete runs of `kind` that finished clean (complete, no error) and started before `cutoff`, except the ones a `drops`
+        row still references (drops.run_id has a foreign key and `drops` is the record; it is never touched here).
+        Returns (deleted, kept because referenced). One statement, so a concurrent job cannot see half of it."""
+        row = self.conn.execute(
+            "WITH old AS (SELECT run_id FROM runs WHERE kind = %s AND complete AND error IS NULL AND started_at < %s), "
+            "gone AS (DELETE FROM runs WHERE run_id IN (SELECT run_id FROM old) "
+            "AND NOT EXISTS (SELECT 1 FROM drops d WHERE d.run_id = runs.run_id) RETURNING 1) "
+            "SELECT (SELECT count(*) FROM gone), (SELECT count(*) FROM old)", (kind, cutoff)).fetchone()
+        return row[0], row[1] - row[0]
+
     def get_idea(self, idea_id: str):
         rows = self._dicts(f"SELECT {IDEA_COLS} FROM ideas WHERE idea_id = %s", (idea_id,))
         return rows[0] if rows else None

@@ -209,6 +209,14 @@ class MemoryJobStore(MemoryStore):
         rows = [r for r in self.runs if kind is None or r["kind"] == kind]
         return [{**r, "skipped_count": len(r["skipped"])} for r in reversed(rows)][:limit]
 
+    def prune_runs(self, kind, cutoff):
+        """(deleted, kept because a drop row references it): finished, error-free runs of `kind` started before `cutoff`."""
+        old = [r for r in self.runs if r["kind"] == kind and r["complete"] and r["error"] is None and r["started_at"] < cutoff]
+        used = {d["run_id"] for d in self.drops}
+        gone = [r for r in old if r["run_id"] not in used]
+        self.runs = [r for r in self.runs if r not in gone]
+        return len(gone), len(old) - len(gone)
+
     def get_idea(self, idea_id):
         return next((i for i in self.ideas if i["idea_id"] == idea_id), None)
 
