@@ -308,3 +308,13 @@ def test_request_limits_can_be_set_by_the_owner_and_have_no_defaults(h, key):
     for bad in ("0", "-1", "1.5", "x"):
         assert h.run("config", "set", key, bad) == 1
     assert h.store.settings == {key: "7"}
+
+
+def test_allowed_types_is_a_validated_owner_setting_with_no_default(h):
+    """screener.md 7.5: `requests.allowed_types` (`stock,etf`): a closed list, normalised, never defaulted."""
+    assert h.run("config", "show") == 0 and "requests.allowed_types" in h.text() and h.store.settings == {}
+    assert h.run("config", "set", "requests.allowed_types", " ETF , stock,etf ") == 0
+    assert h.store.settings == {"requests.allowed_types": "etf,stock"}
+    for bad in ("future", "stock,,etf", "stock;etf", ",", "stock etf", "index"):
+        assert h.run("config", "set", "requests.allowed_types", bad) == 1
+    assert h.store.settings == {"requests.allowed_types": "etf,stock"}

@@ -15,7 +15,9 @@ INT_KEYS = {"http.timeout_s": (1, 300), "http.max_calls_per_minute": (1, 119), "
             # ticker requests (A6, adopted in v2.0): the owner's limits, no defaults; 1 is the mechanical floor (0 would disable)
             "requests.per_token_per_day": (1, 1_000_000), "requests.max_pending": (1, 1_000_000),
             "requests.expiry_days": (1, 100_000), "requests.min_bars": (1, 100_000)}
-KEYS = URL_KEYS + FILE_KEYS + tuple(INT_KEYS)
+TYPE_KEY = "requests.allowed_types"      # screener.md 7.5: a comma list drawn from the closed set below, no default
+INSTRUMENT_TYPES = ("etf", "stock")
+KEYS = URL_KEYS + FILE_KEYS + tuple(INT_KEYS) + (TYPE_KEY,)
 REQUIRED_BY_JOBS = ("datafeeder.url", "datafeeder.token_file", "http.timeout_s", "http.max_calls_per_minute", "outbox.cap")
 
 
@@ -44,6 +46,11 @@ def validate_setting(key: str, value: str) -> str:
         if not path.is_absolute():
             raise ConfigError(f"{key}: an absolute path is required")
         return str(path)
+    if key == TYPE_KEY:
+        got = sorted({t.strip().lower() for t in value.split(",")})
+        if any(t not in INSTRUMENT_TYPES for t in got) or any(not t.strip() for t in value.split(",")):
+            raise ConfigError(f"{key}: a comma list of {' and '.join(INSTRUMENT_TYPES)} is required, like stock,etf")
+        return ",".join(got)
     lo, hi = INT_KEYS[key]
     if not re.fullmatch(r"[0-9]{1,9}", value) or not lo <= int(value) <= hi:
         raise ConfigError(f"{key}: an integer from {lo} to {hi} is required")
