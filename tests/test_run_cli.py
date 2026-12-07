@@ -63,3 +63,23 @@ def test_waiting_exits_3(tmp_path):
     with Env(tmp_path, with_bar=10) as e:
         configure(e)
         assert go(e, "run") == 3 and e.store.runs == []
+
+
+def test_run_uses_newsfeeder_when_both_news_settings_are_set(tmp_path):
+    from fake_feeder import FakeFeeder
+    with Env(tmp_path) as e, FakeFeeder() as nf:
+        nf.handler = lambda p, q: (200, {"items": [{}, {}], "next_cursor": None})
+        configure(e)
+        e.store.settings.update({"newsfeeder.url": nf.url, "newsfeeder.token_file": str(tokfile(e.tmp, "nf.tok", TOKEN))})
+        assert go(e, "run") == 0
+        assert len(nf.requests) == 100 and all(i["snapshot"]["news_count_3d"] == 2 for i in e.store.ideas)
+
+
+def test_run_without_news_settings_makes_no_news_call_and_a_bad_news_token_warns_and_runs_basic(tmp_path):
+    with Env(tmp_path) as e:
+        configure(e)
+        assert go(e, "run", "--dry-run") == 0 and not any("warning" in x for x in e.out)
+        e.store.settings.update({"newsfeeder.url": "http://127.0.0.1:9", "newsfeeder.token_file": str(e.tmp / "missing")})
+        e.out.clear()
+        assert go(e, "run") == 0 and any("newsfeeder" in x and "warning" in x for x in e.out)
+        assert all(i["snapshot"]["news_count_3d"] is None for i in e.store.ideas) and len(e.store.ideas) == 3

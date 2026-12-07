@@ -5,7 +5,9 @@ every snapshot). Atomic: any unreadable input records the run `complete=false` w
 nothing; ideas and their events are written in one transaction. Exit codes: 0 done or already done, 1 failed,
 3 waiting, lock held or dependency down. (2 and 4 are decided before this module is called.)
 
-Not built here: NewsFeeder (`news_count_3d` stays null; filters on it are false). Grade and drop: grade.py, drop.py.
+News (Standard, optional): with a NewsClient, `news_count_3d` is counted for candidates that passed every other filter, then the
+filters on it are re-evaluated before ranking; without one, or when NewsFeeder fails, it is null and filters on it are false (the
+run stays complete and `skipped` notes `news_unavailable`). Grade and drop: grade.py, drop.py.
 """
 from __future__ import annotations
 
@@ -63,7 +65,7 @@ def _rank_key(order: str, value):
 
 
 def screen_candidates(profile_body: dict, as_of: date, pipeline_lists: dict, bars: dict, next_earn: dict, bars_as_of: str,
-                      quality: str, refs: list):
+                      quality: str, refs: list, news=None):
     """Pure. `pipeline_lists` maps each enabled pipeline to the symbols of its own list; a strategy only ever sees its own
     pipeline's symbols, so the pipeline (not the symbol) fixes the asset class. Returns (kept, skipped) with
     kept = [(pipeline, strategy, symbol, snapshot, close_bar)] after filters, ranking and max_ideas, in strategy order."""
@@ -92,8 +94,11 @@ def screen_candidates(profile_body: dict, as_of: date, pipeline_lists: dict, bar
             continue
         values = {**snap, **snapshot.derive(snap, as_of, holidays)}
         for pname, st in strategies:
-            if sym in pipeline_lists.get(pname, ()) and all(snapshot.passes(f, values) for f in st["filters"]):
+            if sym in pipeline_lists.get(pname, ()) and all(snapshot.passes(f, values) for f in st["filters"]
+                                                            if f["field"] != "news_count_3d"):
                 cands.setdefault((pname, st["name"]), []).append((sym, snap, values, b[-1]))
+    if news is not None or any(f["field"] == "news_count_3d" for _, st in strategies for f in st["filters"]):
+        _news_pass(cands, {(pn, st['name']): st['filters'] for pn, st in strategies}, news, skipped, as_of, holidays)
     kept = []
     for pname, st in strategies:
         rows = cands.get((pname, st["name"]), [])
@@ -104,10 +109,35 @@ def screen_candidates(profile_body: dict, as_of: date, pipeline_lists: dict, bar
     return kept, skipped
 
 
+def _news_pass(cands: dict, filters: dict, news, skipped: list, as_of: date, holidays) -> None:
+    """Fill news_count_3d once per distinct candidate symbol, then drop the candidates whose news filters now fail.
+    `news(sym)` returns (count, refs) or raises FeederError: after the first failure no further call is made and every
+    remaining candidate keeps null (its news filters are false) and is noted `news_unavailable`."""
+    got: dict = {}
+    down = news is None
+    for sym in dict.fromkeys(r[0] for rows in cands.values() for r in rows):
+        if not down:
+            try:
+                got[sym] = news(sym)
+            except FeederError:
+                down = True
+        if sym not in got and news is not None:
+            skipped.append({"symbol": sym, "reason": "news_unavailable"})
+    for sym, (count, refs) in got.items():                    # one snapshot object per symbol, shared by its strategies
+        snap = next(r[1] for rows in cands.values() for r in rows if r[0] == sym)
+        snap["news_count_3d"] = count
+        snap["data_refs"] = (snap["data_refs"] + refs)[:8]
+    for key, rows in cands.items():
+        flt = [f for f in filters[key] if f["field"] == "news_count_3d"]
+        cands[key] = [(sym, snap, vals, bar) for sym, snap, vals, bar in
+                      ((sym, snap, {**snap, **snapshot.derive(snap, as_of, holidays)}, bar) for sym, snap, _, bar in rows)
+                      if all(snapshot.passes(f, vals) for f in flt)]
+
+
 def run_job(store, profile, feeder, hub, clock, out, settings: dict, *, as_of_override: date | None = None,
-            dry_run: bool = False, allow_reprofile: bool = False) -> int:
+            dry_run: bool = False, allow_reprofile: bool = False, news=None) -> int:
     """The whole `screener run` after the policy gate. `profile` is a ProfileRow; `hub` may be None (events stay queued)."""
-    return locked(store, "run", out, dry_run, lambda: _run(store, profile, feeder, hub, clock, out, settings, as_of_override, dry_run, allow_reprofile))
+    return locked(store, "run", out, dry_run, lambda: _run(store, profile, feeder, hub, clock, out, settings, as_of_override, dry_run, allow_reprofile, news))
 
 
 def locked(store, kind: str, out, dry_run: bool, fn) -> int:
@@ -182,10 +212,10 @@ class _Run:
         self.store.fail_run(self.run_id, code, self.clock.now())
 
 
-def _run(store, P, feeder, hub, clock, out, settings, override, dry, allow_reprofile=False) -> int:
+def _run(store, P, feeder, hub, clock, out, settings, override, dry, allow_reprofile=False, news=None) -> int:
     T0 = clock.now()
     r = _Run(store, P, clock, T0, override or T0.astimezone(NY).date(), dry)
-    return guarded(r, out, lambda: _steps(r, feeder, hub, out, int(settings["outbox.cap"]), override, allow_reprofile))
+    return guarded(r, out, lambda: _steps(r, feeder, hub, out, int(settings["outbox.cap"]), override, allow_reprofile, news))
 
 
 def _list(feeder, name: str) -> list[str]:
@@ -198,7 +228,7 @@ def _list(feeder, name: str) -> list[str]:
     return syms
 
 
-def _steps(r, feeder, hub, out, cap, override, allow_reprofile=False) -> int:
+def _steps(r, feeder, hub, out, cap, override, allow_reprofile=False, news=None) -> int:
     store, P, clock, T0, dry = r.store, r.P, r.clock, r.T0, r.dry
     body = P.body
     today = T0.astimezone(NY).date()
@@ -288,7 +318,13 @@ def _steps(r, feeder, hub, out, cap, override, allow_reprofile=False) -> int:
                 next_earn[it["symbol"]] = d
     refs = feeder.refs[:8]
     quality = worst_quality(feeder.qualities)
-    kept, skipped = screen_candidates(body, D, pipeline_lists, bars, next_earn, bars_as_of, quality, refs)
+    count = None
+    if news is not None:
+        def count(sym):
+            before = len(news.refs)
+            n = news.count_news(sym, D, T0)
+            return n, news.refs[before:]
+    kept, skipped = screen_candidates(body, D, pipeline_lists, bars, next_earn, bars_as_of, quality, refs, count)
     read = sum(1 for s in symbols if bars.get(s))
     if dry:
         out(f"dry run {D}: {len(kept)} candidate(s), {len(skipped)} skipped; nothing written")

@@ -10,6 +10,7 @@ from . import drop, grade, jobs, outbox, settings
 from .errors import EXIT_FAILED, EXIT_NO_POLICY, EXIT_OK, EXIT_UNAVAILABLE, FeederConfigError, HubConfigError
 from .eventhub_client import HubClient
 from .feeder_client import FeederClient
+from .newsfeeder_client import NewsClient
 
 
 def _day(text: str) -> date:
@@ -65,6 +66,22 @@ def _hub(have, out):
     return None
 
 
+def _news(have, out):
+    """The optional NewsFeeder client (Standard profile): both `newsfeeder.*` settings must be set; unusable settings warn and
+    the run goes on as Basic (news_count_3d null)."""
+    if "newsfeeder.url" not in have and "newsfeeder.token_file" not in have:
+        return None
+    if "newsfeeder.url" not in have or "newsfeeder.token_file" not in have:
+        out("warning: newsfeeder needs both newsfeeder.url and newsfeeder.token_file; running without news")
+        return None
+    try:
+        return NewsClient(have["newsfeeder.url"], have["newsfeeder.token_file"], timeout_s=int(have["http.timeout_s"]),
+                          max_per_minute=int(have["http.max_calls_per_minute"]))
+    except FeederConfigError as e:
+        out(f"warning: newsfeeder unusable ({e.reason}); running without news")
+        return None
+
+
 def run_cmd(args, store, profile, clock, out, *, sleep=time.sleep) -> int:
     got = _setup("run", args, store, out, sleep)
     if isinstance(got, int):
@@ -73,7 +90,7 @@ def run_cmd(args, store, profile, clock, out, *, sleep=time.sleep) -> int:
     if not args.dry_run:
         store.ensure_ready()
     return jobs.run_job(store, profile, feeder, hub, clock, out, have, as_of_override=args.as_of, dry_run=args.dry_run,
-                        allow_reprofile=args.allow_reprofile)
+                        allow_reprofile=args.allow_reprofile, news=_news(have, out))
 
 
 def job_cmd(args, store, profile, clock, out, *, sleep=time.sleep) -> int:
