@@ -1,5 +1,5 @@
 """In-memory token repo and read store for offline API tests (same contracts as PgTokenRepo and PgReadStore)."""
-from contextlib import nullcontext
+from contextlib import contextmanager
 from datetime import date, datetime, timezone
 from decimal import Decimal
 
@@ -11,7 +11,15 @@ class MemTokenRepo:
     def __init__(self):
         self.rows, self.audit = {}, []
 
-    def atomic(self): return nullcontext()
+    @contextmanager
+    def atomic(self):                                   # like a transaction: an exception restores the state
+        rows, audit, at = dict(self.rows), list(self.audit), list(getattr(self, "audit_at", []))
+        try:
+            yield
+        except BaseException:
+            self.rows, self.audit, self.audit_at = rows, audit, at
+            raise
+
     def get(self, i): return self.rows.get(i)
     def find(self, s): return next((r for r in self.rows.values() if s in (r.id, r.name)), None)
     def name_taken(self, n): return any(r.name == n for r in self.rows.values())

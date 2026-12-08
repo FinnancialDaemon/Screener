@@ -22,6 +22,9 @@ Siblings (own repos, same conventions): DataFeeder, NewsFeeder, EventHub, Regist
 - **Proxy v0.4:** the Proxy fronts seven services (DataFeeder, NewsFeeder, Screener, EventHub, Desk, Registrar-Hub, Predictor). The Screener path stays `/screener` with the prefix stripped; no Screener change is needed.
 - **R13 (new, standing):** no interface changes without the owner's approval. A route, CLI command or flag, file or bundle format, event payload, database schema read by another component, or MCP tool is an interface. Do not add, remove or alter one: stop, show the exact before and after, and wait for approval recorded in `DECISIONS.md`. Behaviour behind an unchanged interface is not an interface change. A new number (limit, threshold, retention) is also not yours to pick: leave it unset, refuse, and name what is missing.
 
+## Token CLI convention (branch v2.1-token-flags)
+`tokens rotate SELECTOR [--grace D] [--file PATH]`: with `--file` the new secret goes only to PATH (mode 600, never overwrites, no symlink, empty PATH refused) and only the path is printed; the write runs inside the rotation transaction (a failed write commits nothing). Without `--file` the old output stays. `tokens audit --user NAME --json` (the two go together; NAME `[a-z][a-z0-9_-]{0,23}`) prints a JSON list of tokens named `NAME.<service>`: name, status, expires_at, calls, last_used; never a secret or hash. Plain `audit [--failed] [--limit]` is unchanged.
+
 ## Environment
 Python 3.12, always in `.venv`. Data lives outside the repo: `SCREENER_HOME` (default `$FINDAEMON_HOME/screener`, else `~/.screener`; v2.1 names it `$FINNDAEMON_HOME`, see amendments). Run tests with `.venv/bin/pytest`.
 

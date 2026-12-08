@@ -29,6 +29,7 @@ DAY = timedelta(days=1)
 MAX_TTL, DEFAULT_TTL = 90 * DAY, 30 * DAY          # screener.md section 2 (copied from the feeders)
 MAX_GRACE = DAY                                    # rotation grace: at most one day (same in all three sibling stores)
 NAME_RE = re.compile(r"^[a-z0-9][a-z0-9_.-]{0,39}\Z")
+USER_RE = re.compile(r"^[a-z][a-z0-9_-]{0,23}\Z")
 ID_RE = re.compile(r"^[0-9a-f]{16}\Z")
 SECRET_RE = re.compile(r"^[0-9a-f]{64}\Z")
 TTL_RE = re.compile(r"^([0-9]+)([dhm])\Z")
@@ -186,9 +187,10 @@ class TokenService:
     def list(self) -> list[TokenRow]:
         return self.repo.list()
 
-    def rotate(self, selector: str, grace=None) -> tuple[str, str]:
+    def rotate(self, selector: str, grace=None, deliver=None) -> tuple[str, str]:
         """(id, new token string): a new secret for the same id, scopes and lifetime (expiry restarts from now). The old secret
-        stays valid for `grace` (none by default, at most one day). The string is shown once and never stored."""
+        stays valid for `grace` (none by default, at most one day). The string is shown once and never stored.
+        `deliver(token)`, when given, runs inside the transaction: if it raises, nothing is committed."""
         row = self.repo.find(selector)
         if row is None:
             raise AuthError("no such token")
@@ -203,11 +205,27 @@ class TokenService:
             self.repo.set_rotated(row.id, _sha(secret), row.secret_sha256 if g > timedelta(0) else None,
                                   now + g if g > timedelta(0) else None, now + (row.expires_at - row.created_at))
             self.repo.add_audit(now, row.id, "rotate", None, None)
+            if deliver is not None:
+                deliver(f"{PREFIX}_{row.id}_{secret}")
         return row.id, f"{PREFIX}_{row.id}_{secret}"
 
     def audit(self, failed_only: bool = False, limit: int | None = None) -> list:
         """Audit rows (at, token_id, action, endpoint, status), oldest first. `failed_only`: refusals and statuses of 400 or more."""
         return self.repo.audit_rows(failed_only, limit)
+
+    def audit_user(self, user: str) -> list[dict]:
+        """The tokens named `<user>.<service>`: name, status, expiry, calls, last use. Never a secret or a hash."""
+        if not isinstance(user, str) or not USER_RE.match(user):
+            raise AuthError("bad user name: use [a-z][a-z0-9_-]{0,23}")
+        now, calls, last = self._now(), {}, {}
+        for at, tid, action, _endpoint, _status in self.repo.audit_rows(False, None):
+            if action == "call" and tid:
+                calls[tid] = calls.get(tid, 0) + 1
+                last[tid] = at
+        return [{"name": t.name, "status": t.status(now), "expires_at": t.expires_at.strftime("%Y-%m-%dT%H:%M:%SZ"),
+                 "calls": calls.get(t.id, 0),
+                 "last_used": last[t.id].strftime("%Y-%m-%dT%H:%M:%SZ") if t.id in last else None}
+                for t in sorted(self.repo.list(), key=lambda t: t.name) if t.name.startswith(user + ".")]
 
     def revoke(self, selector: str) -> str:
         row = self.repo.find(selector)

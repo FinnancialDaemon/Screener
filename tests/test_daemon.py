@@ -142,3 +142,83 @@ def test_token_rotate_revoked_and_audit_limit_refusals(tmp_path):
     assert h.run("tokens", "rotate", "desk") == 1 and "revoked" in h.out[-1]
     assert h.run("tokens", "audit", "--limit", "0") == 1
     assert h.run("tokens", "rotate", "desk", "--grace", "soon") == 1
+
+
+def test_rotate_file_writes_secret_only_to_the_file(tmp_path):
+    h = Harness(tmp_path)
+    h.run("tokens", "create", "desk")
+    old = h.out[0]
+    h.out.clear()
+    f = tmp_path / "s" / "new.token"
+    assert h.run("tokens", "rotate", "desk", "--grace", "1h", "--file", str(f)) == 0
+    assert stat.S_IMODE(f.stat().st_mode) == 0o600
+    secret = f.read_text().strip()
+    assert secret.startswith("sc_") and secret != old
+    assert h.out == [str(f)]                                       # prints only the path
+    assert secret.split("_")[2] not in "\n".join(h.out)
+
+
+def test_rotate_file_refusals_change_nothing(tmp_path):
+    h = Harness(tmp_path)
+    h.run("tokens", "create", "desk")
+    before = h.store.token_repo.find("desk")
+    exists = tmp_path / "e.token"
+    exists.write_text("keep")
+    link = tmp_path / "l.token"
+    link.symlink_to(tmp_path / "target")
+    for target in (str(exists), str(link), "", "   "):
+        assert h.run("tokens", "rotate", "desk", "--file", target) == 1
+    assert exists.read_text() == "keep" and not (tmp_path / "target").exists()
+    assert h.run("tokens", "rotate", "desk", "--grace", "2d", "--file", str(tmp_path / "g.token")) == 1
+    assert not (tmp_path / "g.token").exists()
+    assert h.store.token_repo.find("desk") == before
+    assert not [a for a in h.store.token_repo.audit if a[1] == "rotate"]
+
+
+def test_rotate_file_write_failure_commits_nothing(tmp_path):
+    h = Harness(tmp_path)
+    h.run("tokens", "create", "desk")
+    before = h.store.token_repo.find("desk")
+    blocker = tmp_path / "blocker"
+    blocker.write_text("x")                                        # parent is a regular file: the write must fail
+    assert h.run("tokens", "rotate", "desk", "--file", str(blocker / "n.token")) == 1
+    assert h.store.token_repo.find("desk") == before
+    assert not [a for a in h.store.token_repo.audit if a[1] == "rotate"]
+
+
+def test_rotate_without_file_unchanged(tmp_path):
+    h = Harness(tmp_path)
+    h.run("tokens", "create", "desk")
+    h.out.clear()
+    assert h.run("tokens", "rotate", "desk") == 0 and h.out[0].startswith("sc_")
+
+
+def test_audit_user_json_lists_that_users_tokens_without_secrets(tmp_path):
+    h = Harness(tmp_path)
+    h.run("tokens", "create", "ana.screener", "--ttl", "7d")
+    secret = h.out[0].split("_")[2]
+    h.run("tokens", "create", "ana.desk")
+    h.run("tokens", "create", "anabel.screener")
+    h.run("tokens", "create", "bob.screener")
+    tid = h.store.token_repo.find("ana.screener").id
+    h.store.token_repo.add_audit(CLOCK.now(), tid, "call", "GET /v1/ideas", 200)
+    h.store.token_repo.add_audit(CLOCK.now(), tid, "call", "GET /v1/ideas", 200)
+    h.out.clear()
+    assert h.run("tokens", "audit", "--user", "ana", "--json") == 0
+    rows = json.loads("\n".join(h.out))
+    assert [r["name"] for r in rows] == ["ana.desk", "ana.screener"]
+    s = rows[1]
+    assert s["status"] == "active" and s["calls"] == 2 and s["expires_at"].startswith("2026-12-12")
+    assert s["last_used"] and rows[0]["calls"] == 0 and rows[0]["last_used"] is None
+    blob = "\n".join(h.out)
+    assert secret not in blob and "sha" not in blob and "hash" not in blob
+    h.out.clear()
+    assert h.run("tokens", "audit", "--user", "nobody", "--json") == 0 and json.loads(h.out[0]) == []
+
+
+def test_audit_user_refusals(tmp_path):
+    h = Harness(tmp_path)
+    for bad in ("Ana", "1a", "a b", "", "a" * 25):
+        assert h.run("tokens", "audit", "--user", bad, "--json") == 1
+    assert h.run("tokens", "audit", "--user", "ana") == 1          # --user needs --json
+    assert h.run("tokens", "audit", "--json") == 1                 # --json needs --user
