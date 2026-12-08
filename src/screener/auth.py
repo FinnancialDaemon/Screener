@@ -114,11 +114,16 @@ def parse_token(token):
     return parts[1], parts[2]
 
 
-def write_token_file(path: Path, token: str) -> None:
-    """Create `path` exclusively with mode 600 (never overwrites, never follows a symlink) and write the token to it."""
+def write_token_file(path: Path, token: str, created: list | None = None) -> None:
+    """Create `path` exclusively with mode 600 (never overwrites, never follows a symlink), write the token, flush and fsync it.
+    `created` gets an item as soon as THIS call owns the file (the exclusive open succeeded), so the caller may remove it later."""
     fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0), 0o600)
+    if created is not None:
+        created.append(path)
     with os.fdopen(fd, "w") as f:
         f.write(token + "\n")
+        f.flush()
+        os.fsync(f.fileno())
 
 
 class TokenService:

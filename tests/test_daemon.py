@@ -220,5 +220,150 @@ def test_audit_user_refusals(tmp_path):
     h = Harness(tmp_path)
     for bad in ("Ana", "1a", "a b", "", "a" * 25):
         assert h.run("tokens", "audit", "--user", bad, "--json") == 1
-    assert h.run("tokens", "audit", "--user", "ana") == 1          # --user needs --json
-    assert h.run("tokens", "audit", "--json") == 1                 # --json needs --user
+    assert h.run("tokens", "audit", "--user", "ana") == 2          # --user needs --json
+    assert h.run("tokens", "audit", "--json") == 2                 # --json needs --user
+
+
+# ---- hardening pass -------------------------------------------------------------------------------------------
+
+class FlakyCommit:
+    """Wraps a MemTokenRepo: leaving atomic() raises (a failed commit); `applied` says whether the change had committed."""
+    def __init__(self, repo, applied):
+        self._repo, self._applied = repo, applied
+
+    def __getattr__(self, n):
+        return getattr(self._repo, n)
+
+    def atomic(self):
+        from contextlib import contextmanager
+
+        @contextmanager
+        def cm():
+            snap = (dict(self._repo.rows), list(self._repo.audit), list(getattr(self._repo, "audit_at", [])))
+            with self._repo.atomic():
+                yield
+            if not self._applied:
+                self._repo.rows, self._repo.audit, self._repo.audit_at = snap
+            raise RuntimeError("commit failed")
+        return cm()
+
+
+def _real(tmp_path):
+    return tmp_path.resolve()
+
+
+def test_file_path_refuses_dotdot_and_symlinked_ancestors(tmp_path):
+    t = _real(tmp_path)
+    h = Harness(t)
+    h.run("tokens", "create", "desk")
+    (t / "real").mkdir()
+    (t / "link").symlink_to(t / "real")
+    assert h.run("tokens", "rotate", "desk", "--file", str(t / "real" / ".." / "x.token")) == 1
+    assert h.run("tokens", "rotate", "desk", "--file", str(t / "link" / "x.token")) == 1
+    assert h.run("tokens", "rotate", "desk", "--file", str(t / "link" / "sub" / "x.token")) == 1
+    assert not list((t / "real").iterdir())
+
+
+def test_new_parents_are_0700_each(tmp_path):
+    t = _real(tmp_path)
+    h = Harness(t)
+    h.run("tokens", "create", "desk")
+    old = os.umask(0o022)
+    try:
+        assert h.run("tokens", "rotate", "desk", "--file", str(t / "a" / "b" / "x.token")) == 0
+    finally:
+        os.umask(old)
+    assert stat.S_IMODE((t / "a").stat().st_mode) == 0o700 and stat.S_IMODE((t / "a" / "b").stat().st_mode) == 0o700
+
+
+def test_failure_before_commit_unlinks_only_a_file_this_call_created(tmp_path, monkeypatch):
+    t = _real(tmp_path)
+    h = Harness(t)
+    h.run("tokens", "create", "desk")
+    from screener import auth, serve_cmds
+    before = h.store.token_repo.find("desk")
+
+    def boom(fd):
+        raise OSError("disk")
+    monkeypatch.setattr(os, "fsync", boom)
+    f = t / "n.token"
+    assert h.run("tokens", "rotate", "desk", "--file", str(f)) == 1
+    assert not f.exists() and h.store.token_repo.find("desk") == before
+    monkeypatch.undo()
+    assert auth and serve_cmds
+
+
+def test_exists_race_never_touches_other_file(tmp_path, monkeypatch):
+    t = _real(tmp_path)
+    h = Harness(t)
+    h.run("tokens", "create", "desk")
+    f = t / "n.token"
+    real_lexists = os.path.lexists
+    state = {"n": 0}
+
+    def late(p):                       # the pre-check sees nothing; another process then creates the file
+        r = real_lexists(p)
+        if str(p) == str(f) and state["n"] == 0:
+            state["n"] = 1
+            f.write_text("theirs")
+            return False
+        return r
+    monkeypatch.setattr(os.path, "lexists", late)
+    assert h.run("tokens", "rotate", "desk", "--file", str(f)) == 1
+    assert f.read_text() == "theirs"
+
+
+def test_commit_failure_with_old_secret_still_live_unlinks(tmp_path):
+    t = _real(tmp_path)
+    h = Harness(t)
+    h.run("tokens", "create", "desk")
+    h.store.token_repo = FlakyCommit(h.store.token_repo, applied=False)
+    f = t / "n.token"
+    assert h.run("tokens", "rotate", "desk", "--file", str(f)) == 1
+    assert not f.exists()
+
+
+def test_commit_failure_unknown_outcome_keeps_file_and_says_so(tmp_path):
+    t = _real(tmp_path)
+    h = Harness(t)
+    h.run("tokens", "create", "desk")
+    h.store.token_repo = FlakyCommit(h.store.token_repo, applied=True)
+    f = t / "n.token"
+    h.out.clear()
+    assert h.run("tokens", "rotate", "desk", "--file", str(f)) == 1
+    assert f.exists() and any("unknown" in line and str(f) in line for line in h.out)
+    assert f.read_text().strip() not in "\n".join(h.out)
+
+
+def test_keyboard_interrupt_before_commit_unlinks(tmp_path, monkeypatch):
+    t = _real(tmp_path)
+    h = Harness(t)
+    h.run("tokens", "create", "desk")
+
+    def stop(fd):
+        raise KeyboardInterrupt
+    monkeypatch.setattr(os, "fsync", stop)
+    f = t / "n.token"
+    with pytest.raises(KeyboardInterrupt):
+        h.run("tokens", "rotate", "desk", "--file", str(f))
+    assert not f.exists()
+
+
+def test_file_is_fsynced_before_commit(tmp_path, monkeypatch):
+    t = _real(tmp_path)
+    h = Harness(t)
+    h.run("tokens", "create", "desk")
+    calls = []
+    real = os.fsync
+    monkeypatch.setattr(os, "fsync", lambda fd: (calls.append(len(h.store.token_repo.audit)), real(fd))[1])
+    n_audit = len(h.store.token_repo.audit)
+    assert h.run("tokens", "rotate", "desk", "--file", str(t / "n.token")) == 0
+    assert calls and calls[0] == n_audit + 1          # synced after the rotate row was staged, inside the transaction
+
+
+def test_audit_user_json_rejects_failed_and_limit_with_usage_exit(tmp_path):
+    h = Harness(tmp_path)
+    assert h.run("tokens", "audit", "--user", "ana", "--json", "--failed") == 2
+    assert h.run("tokens", "audit", "--user", "ana", "--json", "--limit", "3") == 2
+    assert h.run("tokens", "audit", "--user", "ana") == 2
+    assert h.run("tokens", "audit", "--json") == 2

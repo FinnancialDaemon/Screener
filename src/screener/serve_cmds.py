@@ -17,7 +17,7 @@ from pathlib import Path
 
 from . import daemon
 from .auth import AuthError, PgTokenRepo, TokenService, write_token_file
-from .errors import EXIT_FAILED, EXIT_OK
+from .errors import EXIT_FAILED, EXIT_OK, EXIT_USAGE
 
 START_WAIT_S = 10
 STOP_WAIT_S = 15
@@ -132,15 +132,76 @@ def _status(instance, out, factory) -> int:
     return EXIT_OK
 
 
+def _check_token_path(path: Path) -> Path:
+    """Refuse a path with `..` or with a symlink in any existing ancestor (judged without following links)."""
+    if ".." in path.parts:
+        raise AuthError(f"{path} contains '..'; give the real path")
+    path = Path(os.path.abspath(path))
+    for anc in [path.parent, *path.parent.parents]:
+        if os.path.islink(anc):
+            raise AuthError(f"{anc} is a symlink; give the real directory")
+    return path
+
+
+def _make_parents(parent: Path) -> None:
+    """Create the missing ancestors one by one, each 0700 whatever the umask (existing ones are left as they are)."""
+    for d in reversed([a for a in [parent, *parent.parents] if not a.exists()]):
+        d.mkdir(mode=0o700)
+        os.chmod(d, 0o700)
+
+
+def _rotate_to_file(svc, selector, grace, path: Path, out) -> None:
+    """Rotate with the new secret delivered to `path` inside the transaction. The file is removed only if this call created it
+    and the rotation is known not to have committed; if the commit outcome is unknown and the token row changed, it is kept."""
+    created: list = []
+    state = {"delivered": False}
+    old = svc.repo.find(selector)
+
+    def deliver(token):
+        try:
+            _make_parents(path.parent)
+            write_token_file(path, token, created)
+        except OSError:
+            raise AuthError(f"cannot write the token file {path}; nothing was rotated") from None
+        state["delivered"] = True
+
+    def unlink():
+        if created:
+            try:
+                path.unlink()
+            except OSError:
+                pass
+
+    try:
+        svc.rotate(selector, grace, deliver)
+    except BaseException:
+        if not state["delivered"]:
+            unlink()                                  # failed before the commit was attempted
+            raise
+        try:                                          # the commit itself (or later) failed: did the rotation land?
+            now = svc.repo.find(selector)
+            live = old is not None and now is not None and now.secret_sha256 == old.secret_sha256
+        except Exception:
+            live = False
+        if live:
+            unlink()
+            raise
+        if created:
+            out(f"error: the commit outcome is unknown; the token file was kept at {path} (check `tokens list`, then use or remove it)")
+        raise AuthError("rotation outcome unknown") from None
+
+
 def _tokens(args, instance, factory, clock, out) -> int:
     cmd = args.tokens_cmd
     path = None
-    if cmd == "audit" and bool(args.user is not None) != bool(args.audit_json):
-        raise AuthError("--user and --json go together")
+    if cmd == "audit" and (bool(args.user is not None) != bool(args.audit_json)
+                           or (args.user is not None and (args.failed or args.limit is not None))):
+        out("usage error: tokens audit: --user NAME and --json go together and take no --failed or --limit")
+        return EXIT_USAGE
     if cmd in ("create", "rotate") and args.file is not None:
         if not args.file.strip():
             raise AuthError("--file needs a path")
-        path = Path(args.file).expanduser()
+        path = _check_token_path(Path(args.file).expanduser())
         if os.path.lexists(path):
             raise AuthError(f"{path} already exists; remove it first")
     store = factory(instance, create=(cmd != "list"))
@@ -161,13 +222,7 @@ def _tokens(args, instance, factory, clock, out) -> int:
                 out("this is the only time the token is shown; give it to its holder as a Bearer token")
         elif cmd == "rotate":
             if path:
-                def deliver(token):                 # inside the transaction: a failed write commits nothing
-                    try:
-                        path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-                        write_token_file(path, token)
-                    except OSError:
-                        raise AuthError(f"cannot write the token file {path}; nothing was rotated") from None
-                svc.rotate(args.name, args.grace, deliver)
+                _rotate_to_file(svc, args.name, args.grace, path, out)
                 out(str(path))
             else:
                 _, token = svc.rotate(args.name, args.grace)
