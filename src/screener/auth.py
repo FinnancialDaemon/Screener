@@ -94,6 +94,11 @@ def parse_ttl(text) -> timedelta:
     return ttl
 
 
+def utc_z(at: datetime) -> str:
+    """`at` as UTC text with a Z (a row may arrive in the database session's zone)."""
+    return at.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
 def _sha(secret: str) -> str:
     return hashlib.sha256(secret.encode()).hexdigest()
 
@@ -227,9 +232,9 @@ class TokenService:
             if action == "call" and tid:
                 calls[tid] = calls.get(tid, 0) + 1
                 last[tid] = at
-        return [{"name": t.name, "status": t.status(now), "expires_at": t.expires_at.strftime("%Y-%m-%dT%H:%M:%SZ"),
+        return [{"name": t.name, "status": t.status(now), "expires_at": utc_z(t.expires_at),
                  "calls": calls.get(t.id, 0),
-                 "last_used": last[t.id].strftime("%Y-%m-%dT%H:%M:%SZ") if t.id in last else None}
+                 "last_used": utc_z(last[t.id]) if t.id in last else None}
                 for t in sorted(self.repo.list(), key=lambda t: t.name) if t.name.startswith(user + ".")]
 
     def revoke(self, selector: str) -> str:

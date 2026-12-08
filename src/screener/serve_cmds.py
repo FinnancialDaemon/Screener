@@ -13,10 +13,11 @@ import os
 import subprocess
 import sys
 import time
+from datetime import timezone
 from pathlib import Path
 
 from . import daemon
-from .auth import AuthError, PgTokenRepo, TokenService, write_token_file
+from .auth import AuthError, utc_z, PgTokenRepo, TokenService, write_token_file
 from .errors import EXIT_FAILED, EXIT_OK, EXIT_USAGE
 
 START_WAIT_S = 10
@@ -234,11 +235,11 @@ def _tokens(args, instance, factory, clock, out) -> int:
             if args.limit is not None and args.limit < 1:
                 raise AuthError("--limit must be 1 or more")
             for at, tid, action, endpoint, status in svc.audit(args.failed, args.limit):
-                out(f"{at:%Y-%m-%dT%H:%M:%SZ} {tid or '-':16} {action:14} {endpoint or '-'} {status if status is not None else '-'}")
+                out(f"{utc_z(at)} {tid or '-':16} {action:14} {endpoint or '-'} {status if status is not None else '-'}")
         elif cmd == "list":
             now = clock.now()
             for t in svc.list():
-                out(f"{t.name:20} {t.id} {t.status(now):8} scopes={','.join(t.scopes)} expires={t.expires_at:%Y-%m-%d}")
+                out(f"{t.name:20} {t.id} {t.status(now):8} scopes={','.join(t.scopes)} expires={t.expires_at.astimezone(timezone.utc):%Y-%m-%d}")
         else:
             out(f"revoked {svc.revoke(args.name)}")
     finally:

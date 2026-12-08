@@ -367,3 +367,42 @@ def test_audit_user_json_rejects_failed_and_limit_with_usage_exit(tmp_path):
     assert h.run("tokens", "audit", "--user", "ana", "--json", "--limit", "3") == 2
     assert h.run("tokens", "audit", "--user", "ana") == 2
     assert h.run("tokens", "audit", "--json") == 2
+
+
+def test_audit_json_and_text_outputs_are_really_utc(tmp_path, monkeypatch):
+    import time
+    from dataclasses import replace
+    from datetime import timedelta, timezone
+    monkeypatch.setenv("TZ", "America/Chicago")
+    time.tzset()
+    try:
+        h = Harness(tmp_path)
+        h.run("tokens", "create", "ana.screener", "--ttl", "1d")
+        repo = h.store.token_repo
+        row = repo.find("ana.screener")
+        cst = timezone(timedelta(hours=-6))                      # PostgreSQL hands back the session's zone
+        repo.rows[row.id] = replace(row, expires_at=row.expires_at.astimezone(cst), created_at=row.created_at.astimezone(cst))
+        repo.add_audit(CLOCK.now().astimezone(cst), row.id, "call", "GET /v1/ideas", 200)
+        want_exp = (CLOCK.now() + timedelta(days=1)).astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        h.out.clear()
+        assert h.run("tokens", "audit", "--user", "ana", "--json") == 0
+        r = json.loads("\n".join(h.out))[0]
+        assert r["expires_at"] == want_exp
+        assert r["last_used"] == CLOCK.now().astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        h.out.clear()
+        assert h.run("tokens", "audit") == 0
+        assert any(CLOCK.now().astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ") in line for line in h.out)
+    finally:
+        monkeypatch.undo()
+        time.tzset()
+
+
+def test_create_file_refuses_dotdot_and_symlinked_ancestors(tmp_path):
+    t = tmp_path.resolve()
+    h = Harness(t)
+    (t / "real").mkdir()
+    (t / "link").symlink_to(t / "real")
+    assert h.run("tokens", "create", "a", "--file", str(t / "real" / ".." / "x.token")) == 1
+    assert h.run("tokens", "create", "b", "--file", str(t / "link" / "x.token")) == 1
+    assert h.run("tokens", "create", "c", "--file", str(t / "link" / "n" / "x.token")) == 1
+    assert not list((t / "real").iterdir()) and h.store.token_repo.list() == []
