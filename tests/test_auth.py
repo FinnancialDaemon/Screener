@@ -38,7 +38,7 @@ def env(request):
 
 def test_create_verify_scopes_and_audit(env):
     svc, clock, repo, conn = env
-    tid, token = svc.create("desk", "read,request", "7d")
+    tid, token = svc.create("desk", "read,request", ttl="7d")
     assert token.startswith(f"sc_{tid}_") and len(token) == 3 + 16 + 1 + 64
     row = svc.verify(token, "read")
     assert row.scopes == ("read", "request") and row.expires_at == T0 + timedelta(days=7)
@@ -50,7 +50,7 @@ def test_create_verify_scopes_and_audit(env):
 
 def test_failures(env):
     svc, clock, repo, conn = env
-    tid, token = svc.create("a", "read")
+    tid, token = svc.create("a", "read", ttl="30d")
     for bad in (None, "", "x", "sc_zz_yy", f"sc_{tid}_{'0' * 64}", f"sc_{'1' * 16}_{'0' * 64}"):
         with pytest.raises(AuthError):
             svc.verify(bad)
@@ -60,7 +60,7 @@ def test_failures(env):
     svc.revoke("a")
     with pytest.raises(AuthError, match="revoked"):
         svc.verify(token, "read")
-    t2 = svc.create("b", "read", "1h")[1]
+    t2 = svc.create("b", "read", ttl="1h")[1]
     clock.set(T0 + timedelta(hours=1))
     with pytest.raises(AuthError, match="expired"):
         svc.verify(t2, "read")
@@ -75,11 +75,11 @@ def test_create_rules(env):
     for name, scopes, ttl in (("Bad Name", "read", None), ("x", "", None), ("x", "publish", None), ("x", "read", "91d"),
                               ("x", "read", "0d"), ("x", "read", "soon")):
         with pytest.raises(AuthError):
-            svc.create(name, scopes, ttl)
-    svc.create("x", "read")
+            svc.create(name, scopes, ttl=ttl)
+    svc.create("x", "read", ttl="30d")
     with pytest.raises(AuthError, match="exists"):
-        svc.create("x", "read")
-    assert svc.create("y", "read", "90d")
+        svc.create("x", "read", ttl="30d")
+    assert svc.create("y", "read", ttl="90d")
     with pytest.raises(AuthError):
         svc.revoke("nope")
     svc.revoke("x")
@@ -102,7 +102,7 @@ def test_token_file_is_mode_600_and_never_overwrites(tmp_path):
 
 def test_pg_audit_is_append_only_and_tokens_are_hashed_in_the_table(pg):
     svc, clock, repo = services(pg)
-    tid, token = svc.create("a", "read")
+    tid, token = svc.create("a", "read", ttl="30d")
     stored = pg.execute("SELECT secret_sha256 FROM tokens").fetchone()[0].strip()
     assert stored != token.split("_")[2] and len(stored) == 64
     svc.audit_call(None, "POST /v1/ticker-requests", 200)
@@ -116,7 +116,7 @@ def test_pg_audit_is_append_only_and_tokens_are_hashed_in_the_table(pg):
 
 def test_rotate_keeps_id_scopes_and_lifetime_and_honours_the_grace(env):
     svc, clock, repo, conn = env
-    tid, old = svc.create("a", "read,request", "10d")
+    tid, old = svc.create("a", "read,request", ttl="10d")
     clock.set(T0 + timedelta(days=2))
     rid, new = svc.rotate("a", "1h")
     assert rid == tid and new != old and new.startswith(f"sc_{tid}_")
@@ -136,7 +136,7 @@ def test_rotate_keeps_id_scopes_and_lifetime_and_honours_the_grace(env):
 
 def test_rotate_rules(env):
     svc, *_ = env
-    svc.create("a", "read")
+    svc.create("a", "read", ttl="30d")
     for grace in ("25h", "2d"):
         with pytest.raises(AuthError, match="grace"):
             svc.rotate("a", grace)
@@ -149,10 +149,20 @@ def test_rotate_rules(env):
 
 def test_audit_lists_rows_and_failed_only(env):
     svc, clock, repo, conn = env
-    tid, token = svc.create("a", "read")
+    tid, token = svc.create("a", "read", ttl="30d")
     with pytest.raises(AuthError):
         svc.verify(token, "request")
     svc.audit_call(tid, "GET /v1/ideas", 200)
     allrows, failed = svc.audit(), svc.audit(failed_only=True)
     assert [r[2] for r in allrows] == ["create", "denied_scope", "call"]
     assert [r[2] for r in failed] == ["denied_scope"] and len(svc.audit(limit=2)) == 2
+
+
+def test_create_requires_ttl_no_library_default(env):
+    svc, *_ = env
+    with pytest.raises(TypeError):
+        svc.create("x", "read")
+    with pytest.raises(AuthError):
+        svc.create("x", "read", ttl=None)
+    import screener.auth
+    assert not hasattr(screener.auth, "DEFAULT_TTL")

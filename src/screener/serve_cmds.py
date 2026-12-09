@@ -212,7 +212,7 @@ def _tokens(args, instance, factory, clock, out) -> int:
     try:
         svc = TokenService(getattr(store, "token_repo", None) or PgTokenRepo(store.conn), clock)
         if cmd == "create":
-            token_id, token = svc.create(args.name, args.scopes, args.ttl)
+            token_id, token = svc.create(args.name, args.scopes, ttl=args.ttl)
             if path:
                 try:
                     path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)

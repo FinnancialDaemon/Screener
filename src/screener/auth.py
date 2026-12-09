@@ -26,7 +26,7 @@ from .errors import ScreenerError
 PREFIX = "sc"
 SCOPES = frozenset({"read", "request"})
 DAY = timedelta(days=1)
-MAX_TTL, DEFAULT_TTL = 90 * DAY, 30 * DAY          # screener.md section 2 (copied from the feeders)
+MAX_TTL = 90 * DAY          # screener.md section 2 (copied from the feeders)
 MAX_GRACE = DAY                                    # rotation grace: at most one day (same in all three sibling stores)
 NAME_RE = re.compile(r"^[a-z0-9][a-z0-9_.-]{0,39}\Z")
 USER_RE = re.compile(r"^[a-z][a-z0-9_-]{0,23}\Z")
@@ -138,7 +138,7 @@ class TokenService:
     def _now(self) -> datetime:
         return self.clock.now().astimezone(timezone.utc)
 
-    def create(self, name, scopes=("read",), ttl=None) -> tuple[str, str]:
+    def create(self, name, scopes=("read",), *, ttl) -> tuple[str, str]:
         """(id, token string). The string is shown once and never stored."""
         if not isinstance(name, str) or not NAME_RE.match(name):
             raise AuthError("bad token name: use lowercase letters, digits, '-', '_' or '.' (max 40)")
@@ -147,7 +147,7 @@ class TokenService:
             raise AuthError("a token needs at least one scope")
         if any(s not in SCOPES for s in scopes):
             raise AuthError(f"scope not allowed (known: {', '.join(sorted(SCOPES))})")
-        ttl = DEFAULT_TTL if ttl is None else parse_ttl(ttl)
+        ttl = parse_ttl(ttl)      # required: no library default; None is refused
         if ttl > MAX_TTL:
             raise AuthError(f"ttl too long: the maximum is {MAX_TTL.days} days")
         if self.repo.name_taken(name):

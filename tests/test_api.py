@@ -19,8 +19,8 @@ H = lambda t: {"Authorization": f"Bearer {t}"}
 def env():
     clock = FakeClock(T0)
     app, svc, repo, data = make_app(clock)
-    _, read = svc.create("reader", "read")
-    _, req = svc.create("requester", "read,request")
+    _, read = svc.create("reader", "read", ttl="30d")
+    _, req = svc.create("requester", "read,request", ttl="30d")
     return app, svc, repo, data, read, req, clock
 
 
@@ -258,8 +258,8 @@ def test_pg_read_store_and_routes(pg):
                "VALUES (%s, 5, '2026-12-11', 1.25, 'SPY', 0.5, 0.75, 2, -0.5, 1)", (f"i_{0:016x}",))
     pg.execute("INSERT INTO eod_marks VALUES ('2026-12-05', 'waiting', 410, 500, now(), NULL)")
     svc = TokenService(PgTokenRepo(pg), clock)
-    _, read = svc.create("r", "read")
-    _, req = svc.create("q", "read,request")
+    _, read = svc.create("r", "read", ttl="30d")
+    _, req = svc.create("q", "read,request", ttl="30d")
     app = api.ScreenerApp(api.ApiContext(open_session=lambda: api.Session(svc, PgReadStore(pg)), clock=clock))
     r = get(app, "/v1/health")
     assert r.body["active_profile"]["hash"] == h and str(r.body["last_complete_as_of"]) == "2026-12-04"
