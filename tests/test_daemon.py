@@ -36,6 +36,9 @@ def test_token_create_requires_ttl(tmp_path):
     assert h.run("tokens", "create", "nottl") != 0 and "--ttl" in h.out[-1] and len(h.out) == 1
     h.out.clear()
     assert h.run("tokens", "list") == 0 and not any("nottl" in line for line in h.out)
+    for blank in ("", "  "):                                                                # blank is the same usage error
+        h.out.clear()
+        assert h.run("tokens", "create", "nottl", "--ttl", blank) != 0 and "--ttl" in h.out[-1]
     assert h.run("tokens", "create", "nottl", "--ttl", "91d") == 1                             # the 90 day maximum stays
     assert h.run("tokens", "create", "nottl", "--ttl", "90d") == 0
 

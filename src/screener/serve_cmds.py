@@ -195,7 +195,7 @@ def _rotate_to_file(svc, selector, grace, path: Path, out) -> None:
 def _tokens(args, instance, factory, clock, out) -> int:
     cmd = args.tokens_cmd
     path = None
-    if cmd == "create" and args.ttl is None:
+    if cmd == "create" and not (args.ttl or "").strip():
         out("usage error: tokens create needs --ttl (for example --ttl 30d, maximum 90d)")
         return EXIT_USAGE
     if cmd == "audit" and (bool(args.user is not None) != bool(args.audit_json)
