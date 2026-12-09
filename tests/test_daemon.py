@@ -31,6 +31,14 @@ class Harness:
         return cli.main(["--home", str(self.tmp), *argv], self.out.append, clock=CLOCK, store_factory=lambda i, create: self.store)
 
 
+def test_token_create_requires_ttl(tmp_path):
+    h = Harness(tmp_path)
+    assert h.run("tokens", "create", "nottl") != 0 and "--ttl" in h.out[-1] and len(h.out) == 1
+    h.out.clear()
+    assert h.run("tokens", "list") == 0 and not any("nottl" in line for line in h.out)
+    assert h.run("tokens", "create", "nottl", "--ttl", "91d") == 1                             # the 90 day maximum stays
+    assert h.run("tokens", "create", "nottl", "--ttl", "90d") == 0
+
 def test_token_create_list_revoke_cli(tmp_path):
     h = Harness(tmp_path)
     assert h.run("tokens", "create", "desk", "--scopes", "read,request", "--ttl", "7d") == 0
@@ -39,8 +47,8 @@ def test_token_create_list_revoke_cli(tmp_path):
     h.out.clear()
     assert h.run("token", "list") == 0
     assert "desk" in h.out[0] and "scopes=read,request" in h.out[0] and "active" in h.out[0] and token.split("_")[2] not in h.out[0]
-    assert h.run("tokens", "create", "desk") == 1 and "exists" in h.out[-1]
-    assert h.run("tokens", "create", "x", "--scopes", "admin") == 1
+    assert h.run("tokens", "create", "desk", "--ttl", "30d") == 1 and "exists" in h.out[-1]
+    assert h.run("tokens", "create", "x", "--ttl", "30d", "--scopes", "admin") == 1
     assert h.run("tokens", "revoke", "desk") == 0
     assert h.run("tokens", "revoke", "desk") == 1
     assert h.run("tokens", "create", "y", "--ttl", "200d") == 1
@@ -51,17 +59,17 @@ def test_token_create_list_revoke_cli(tmp_path):
 def test_token_file_mode_600_and_secret_not_printed(tmp_path):
     h = Harness(tmp_path)
     f = tmp_path / "secrets" / "desk.token"
-    assert h.run("tokens", "create", "desk", "--file", str(f)) == 0
+    assert h.run("tokens", "create", "desk", "--ttl", "30d", "--file", str(f)) == 0
     assert stat.S_IMODE(f.stat().st_mode) == 0o600 and f.read_text().startswith("sc_")
     assert f.read_text().strip() not in "\n".join(h.out)
-    assert h.run("tokens", "create", "desk2", "--file", str(f)) == 1          # never overwrites
+    assert h.run("tokens", "create", "desk2", "--ttl", "30d", "--file", str(f)) == 1          # never overwrites
     assert [r.name for r in h.store.token_repo.list()] == ["desk"]
 
 
 def test_no_secret_flag_exists():
     p = cli.build_parser()
     with pytest.raises(SystemExit):
-        p.parse_args(["tokens", "create", "x", "--secret", "abc"])
+        p.parse_args(["tokens", "create", "x", "--ttl", "30d", "--secret", "abc"])
 
 
 def test_status_and_stop_without_a_daemon(tmp_path):
@@ -120,7 +128,7 @@ def test_daemon_serves_against_postgres_and_stops(pg, tmp_path):
 
 def test_token_rotate_and_audit_cli(tmp_path):
     h = Harness(tmp_path)
-    h.run("tokens", "create", "desk")
+    h.run("tokens", "create", "desk", "--ttl", "30d")
     old = h.out[0]
     h.out.clear()
     assert h.run("tokens", "rotate", "desk", "--grace", "1h") == 0
@@ -136,7 +144,7 @@ def test_token_rotate_and_audit_cli(tmp_path):
 
 def test_token_rotate_revoked_and_audit_limit_refusals(tmp_path):
     h = Harness(tmp_path)
-    h.run("tokens", "create", "desk")
+    h.run("tokens", "create", "desk", "--ttl", "30d")
     h.run("tokens", "revoke", "desk")
     h.out.clear()
     assert h.run("tokens", "rotate", "desk") == 1 and "revoked" in h.out[-1]
@@ -146,7 +154,7 @@ def test_token_rotate_revoked_and_audit_limit_refusals(tmp_path):
 
 def test_rotate_file_writes_secret_only_to_the_file(tmp_path):
     h = Harness(tmp_path)
-    h.run("tokens", "create", "desk")
+    h.run("tokens", "create", "desk", "--ttl", "30d")
     old = h.out[0]
     h.out.clear()
     f = tmp_path / "s" / "new.token"
@@ -160,7 +168,7 @@ def test_rotate_file_writes_secret_only_to_the_file(tmp_path):
 
 def test_rotate_file_refusals_change_nothing(tmp_path):
     h = Harness(tmp_path)
-    h.run("tokens", "create", "desk")
+    h.run("tokens", "create", "desk", "--ttl", "30d")
     before = h.store.token_repo.find("desk")
     exists = tmp_path / "e.token"
     exists.write_text("keep")
@@ -177,7 +185,7 @@ def test_rotate_file_refusals_change_nothing(tmp_path):
 
 def test_rotate_file_write_failure_commits_nothing(tmp_path):
     h = Harness(tmp_path)
-    h.run("tokens", "create", "desk")
+    h.run("tokens", "create", "desk", "--ttl", "30d")
     before = h.store.token_repo.find("desk")
     blocker = tmp_path / "blocker"
     blocker.write_text("x")                                        # parent is a regular file: the write must fail
@@ -188,7 +196,7 @@ def test_rotate_file_write_failure_commits_nothing(tmp_path):
 
 def test_rotate_without_file_unchanged(tmp_path):
     h = Harness(tmp_path)
-    h.run("tokens", "create", "desk")
+    h.run("tokens", "create", "desk", "--ttl", "30d")
     h.out.clear()
     assert h.run("tokens", "rotate", "desk") == 0 and h.out[0].startswith("sc_")
 
@@ -197,9 +205,9 @@ def test_audit_user_json_lists_that_users_tokens_without_secrets(tmp_path):
     h = Harness(tmp_path)
     h.run("tokens", "create", "ana.screener", "--ttl", "7d")
     secret = h.out[0].split("_")[2]
-    h.run("tokens", "create", "ana.desk")
-    h.run("tokens", "create", "anabel.screener")
-    h.run("tokens", "create", "bob.screener")
+    h.run("tokens", "create", "ana.desk", "--ttl", "30d")
+    h.run("tokens", "create", "anabel.screener", "--ttl", "30d")
+    h.run("tokens", "create", "bob.screener", "--ttl", "30d")
     tid = h.store.token_repo.find("ana.screener").id
     h.store.token_repo.add_audit(CLOCK.now(), tid, "call", "GET /v1/ideas", 200)
     h.store.token_repo.add_audit(CLOCK.now(), tid, "call", "GET /v1/ideas", 200)
@@ -255,7 +263,7 @@ def _real(tmp_path):
 def test_file_path_refuses_dotdot_and_symlinked_ancestors(tmp_path):
     t = _real(tmp_path)
     h = Harness(t)
-    h.run("tokens", "create", "desk")
+    h.run("tokens", "create", "desk", "--ttl", "30d")
     (t / "real").mkdir()
     (t / "link").symlink_to(t / "real")
     assert h.run("tokens", "rotate", "desk", "--file", str(t / "real" / ".." / "x.token")) == 1
@@ -267,7 +275,7 @@ def test_file_path_refuses_dotdot_and_symlinked_ancestors(tmp_path):
 def test_new_parents_are_0700_each(tmp_path):
     t = _real(tmp_path)
     h = Harness(t)
-    h.run("tokens", "create", "desk")
+    h.run("tokens", "create", "desk", "--ttl", "30d")
     old = os.umask(0o022)
     try:
         assert h.run("tokens", "rotate", "desk", "--file", str(t / "a" / "b" / "x.token")) == 0
@@ -279,7 +287,7 @@ def test_new_parents_are_0700_each(tmp_path):
 def test_failure_before_commit_unlinks_only_a_file_this_call_created(tmp_path, monkeypatch):
     t = _real(tmp_path)
     h = Harness(t)
-    h.run("tokens", "create", "desk")
+    h.run("tokens", "create", "desk", "--ttl", "30d")
     from screener import auth, serve_cmds
     before = h.store.token_repo.find("desk")
 
@@ -296,7 +304,7 @@ def test_failure_before_commit_unlinks_only_a_file_this_call_created(tmp_path, m
 def test_exists_race_never_touches_other_file(tmp_path, monkeypatch):
     t = _real(tmp_path)
     h = Harness(t)
-    h.run("tokens", "create", "desk")
+    h.run("tokens", "create", "desk", "--ttl", "30d")
     f = t / "n.token"
     real_lexists = os.path.lexists
     state = {"n": 0}
@@ -316,7 +324,7 @@ def test_exists_race_never_touches_other_file(tmp_path, monkeypatch):
 def test_commit_failure_with_old_secret_still_live_unlinks(tmp_path):
     t = _real(tmp_path)
     h = Harness(t)
-    h.run("tokens", "create", "desk")
+    h.run("tokens", "create", "desk", "--ttl", "30d")
     h.store.token_repo = FlakyCommit(h.store.token_repo, applied=False)
     f = t / "n.token"
     assert h.run("tokens", "rotate", "desk", "--file", str(f)) == 1
@@ -326,7 +334,7 @@ def test_commit_failure_with_old_secret_still_live_unlinks(tmp_path):
 def test_commit_failure_unknown_outcome_keeps_file_and_says_so(tmp_path):
     t = _real(tmp_path)
     h = Harness(t)
-    h.run("tokens", "create", "desk")
+    h.run("tokens", "create", "desk", "--ttl", "30d")
     h.store.token_repo = FlakyCommit(h.store.token_repo, applied=True)
     f = t / "n.token"
     h.out.clear()
@@ -338,7 +346,7 @@ def test_commit_failure_unknown_outcome_keeps_file_and_says_so(tmp_path):
 def test_keyboard_interrupt_before_commit_unlinks(tmp_path, monkeypatch):
     t = _real(tmp_path)
     h = Harness(t)
-    h.run("tokens", "create", "desk")
+    h.run("tokens", "create", "desk", "--ttl", "30d")
 
     def stop(fd):
         raise KeyboardInterrupt
@@ -352,7 +360,7 @@ def test_keyboard_interrupt_before_commit_unlinks(tmp_path, monkeypatch):
 def test_file_is_fsynced_before_commit(tmp_path, monkeypatch):
     t = _real(tmp_path)
     h = Harness(t)
-    h.run("tokens", "create", "desk")
+    h.run("tokens", "create", "desk", "--ttl", "30d")
     calls = []
     real = os.fsync
     monkeypatch.setattr(os, "fsync", lambda fd: (calls.append(len(h.store.token_repo.audit)), real(fd))[1])
@@ -402,7 +410,7 @@ def test_create_file_refuses_dotdot_and_symlinked_ancestors(tmp_path):
     h = Harness(t)
     (t / "real").mkdir()
     (t / "link").symlink_to(t / "real")
-    assert h.run("tokens", "create", "a", "--file", str(t / "real" / ".." / "x.token")) == 1
-    assert h.run("tokens", "create", "b", "--file", str(t / "link" / "x.token")) == 1
-    assert h.run("tokens", "create", "c", "--file", str(t / "link" / "n" / "x.token")) == 1
+    assert h.run("tokens", "create", "a", "--ttl", "30d", "--file", str(t / "real" / ".." / "x.token")) == 1
+    assert h.run("tokens", "create", "b", "--ttl", "30d", "--file", str(t / "link" / "x.token")) == 1
+    assert h.run("tokens", "create", "c", "--ttl", "30d", "--file", str(t / "link" / "n" / "x.token")) == 1
     assert not list((t / "real").iterdir()) and h.store.token_repo.list() == []

@@ -1,7 +1,7 @@
 """The commands of the daemon and of tokens, wired into cli.py:
 
   serve | start | stop | status
-  tokens|token create NAME [--scopes read[,request]] [--ttl 30d] [--file PATH] | list | revoke NAME | rotate NAME [--grace 1h] | audit [--failed] [--limit N]
+  tokens|token create NAME --ttl 30d [--scopes read[,request]] --ttl 30d [--file PATH] | list | revoke NAME | rotate NAME [--grace 1h] | audit [--failed] [--limit N]
 
 A token secret is printed (or written to a new mode-600 --file) only by `create` and `rotate`; no command takes a secret as an argument.
 Tokens are created only here, at the local CLI. `rotate` and `audit` follow the feeders' tools.
@@ -36,7 +36,7 @@ def add_parsers(fs) -> None:
     tc = ts.add_parser("create", help="create a token (shown once)")
     tc.add_argument("name")
     tc.add_argument("--scopes", default="read", help="comma list of read, request (default read)")
-    tc.add_argument("--ttl", help="for example 30d (default 30d, maximum 90d)")
+    tc.add_argument("--ttl", help="required, for example 30d (maximum 90d)")
     tc.add_argument("--file", help="write the token to this new file (mode 600) instead of printing it")
     ts.add_parser("list")
     ts.add_parser("revoke").add_argument("name")
@@ -195,6 +195,9 @@ def _rotate_to_file(svc, selector, grace, path: Path, out) -> None:
 def _tokens(args, instance, factory, clock, out) -> int:
     cmd = args.tokens_cmd
     path = None
+    if cmd == "create" and args.ttl is None:
+        out("usage error: tokens create needs --ttl (for example --ttl 30d, maximum 90d)")
+        return EXIT_USAGE
     if cmd == "audit" and (bool(args.user is not None) != bool(args.audit_json)
                            or (args.user is not None and (args.failed or args.limit is not None))):
         out("usage error: tokens audit: --user NAME and --json go together and take no --failed or --limit")

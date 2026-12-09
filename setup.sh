@@ -76,10 +76,10 @@ Next commands (you run them; each is yours to decide and none was run here):
      Then put the connection string, one line, in $SEC/pg.dsn with mode 600 (InfraSetup's deploy/mkdsn.py does this from a hidden prompt).
      The program refuses a DSN file that is not mode 600 and never prints it.
   2. Token files in $SEC (each mode 600; the CLIs write them with --file and never show them):
-       datafeeder.token       made at DataFeeder:   datafeeder tokens create screener --file $SEC/datafeeder.token
-       newsfeeder.token       optional (Standard profile): newsfeeder tokens create screener --file $SEC/newsfeeder.token
-       eventhub-publish.token made at EventHub after its four kinds are registered: eventhub tokens create screener-publish --scopes publish --source screener --file $SEC/eventhub-publish.token
-     Tokens for the Desk and Registrar-Hub (read) are made here:  $CMD tokens create NAME --scopes read --file PATH
+       datafeeder.token       made at DataFeeder:   datafeeder tokens create screener --ttl 30d --file $SEC/datafeeder.token
+       newsfeeder.token       optional (Standard profile): newsfeeder tokens create screener --ttl 30d --file $SEC/newsfeeder.token
+       eventhub-publish.token made at EventHub after its four kinds are registered: eventhub tokens create screener-publish --ttl 30d --scopes publish --source screener --file $SEC/eventhub-publish.token
+     Tokens for the Desk and Registrar-Hub (read) are made here:  $CMD tokens create NAME --ttl 30d --scopes read --file PATH
   3. Settings (no defaults: jobs refuse with exit 4 until set):  $CMD config set KEY VALUE   (see: $CMD config show)
   4. The screening profile (the owner's; an example is printed, never applied):  $CMD profile example
        validate: $CMD profile validate FILE      store: $CMD profile set FILE      activate: $CMD profile use REF
