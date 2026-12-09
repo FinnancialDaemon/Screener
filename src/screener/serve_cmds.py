@@ -1,7 +1,7 @@
 """The commands of the daemon and of tokens, wired into cli.py:
 
   serve | start | stop | status
-  tokens|token create NAME --ttl 30d [--scopes read[,request]] --ttl 30d [--file PATH] | list | revoke NAME | rotate NAME [--grace 1h] | audit [--failed] [--limit N]
+  tokens|token create NAME --ttl 30d [--scopes read[,request]] [--file PATH] | list | revoke NAME | rotate NAME [--grace 1h] | audit [--failed] [--limit N]
 
 A token secret is printed (or written to a new mode-600 --file) only by `create` and `rotate`; no command takes a secret as an argument.
 Tokens are created only here, at the local CLI. `rotate` and `audit` follow the feeders' tools.
