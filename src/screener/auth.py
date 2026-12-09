@@ -79,6 +79,8 @@ class TokenRepo(Protocol):
 
 def parse_ttl(text) -> timedelta:
     """'30d', '12h' or '90m' -> timedelta."""
+    if text is None:
+        raise AuthError("ttl is required: use a number and d, h or m (for example 30d)")
     if isinstance(text, timedelta):
         ttl = text
     else:

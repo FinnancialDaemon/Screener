@@ -166,3 +166,9 @@ def test_create_requires_ttl_no_library_default(env):
         svc.create("x", "read", ttl=None)
     import screener.auth
     assert not hasattr(screener.auth, "DEFAULT_TTL")
+
+
+def test_ttl_none_says_ttl_is_required(env):
+    svc, *_ = env
+    with pytest.raises(AuthError, match="ttl is required"):
+        svc.create("x", "read", ttl=None)
