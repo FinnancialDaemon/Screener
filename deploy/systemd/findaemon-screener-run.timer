@@ -1,0 +1,11 @@
+[Unit]
+Description=FinnancialDaemon Screener job `run` schedule (set by you)
+
+[Timer]
+# Supplied by YOU at install time; there is no default and the template is not installed without it. systemd calendar syntax,
+# see `man systemd.time`. Nothing is scheduled until you give a value.
+OnCalendar=@SCREENER_RUN_CALENDAR@
+Persistent=false
+
+[Install]
+WantedBy=timers.target
