@@ -1,6 +1,25 @@
 # Screener (S5)
 
-The Finn Server's end-of-day decision, deterministic screening, shared ideas, grading and drop detection (port 8705). Design: `Blueprints/docs/server/screener.md`, bound by `design.md` v2.0 section 4.6 S5. **Status: scaffold, 2026-12-04. Built so far: event contracts, the profile validator and hash, the snapshot functions (pure, offline). Not built: PostgreSQL layer, `run`, `grade`, `drop`, REST, tokens, outbox, installers.** Nothing here has run against real data.
+The Finn Server's end-of-day decision, deterministic
+screening, shared ideas, grading and drop detection (port 8705).
+Design: `Blueprints/docs/server/screener.md`, bound by `design.md`
+v2.1 section 4.6 S5. **Status: built.** `screener run`, `grade` and
+`drop` (each `--dry-run`), the read-only REST daemon (`serve`,
+loopback 127.0.0.1:8705), the PostgreSQL store (psycopg 3, the
+`screener` schema, append-only triggers). Tokens:
+`tokens create|rotate|revoke|list|audit` (prefix `sc`, scopes `read`/
+`request`). The event outbox is drained at the end of each job, along
+with the DataFeeder client and the owner read/queue commands (`runs`,
+`ideas`, `requests`, `coverage`); all of this is implemented.
+Installers: `install.sh`, `setup.sh`, `deploy/systemd/` templates and
+`scripts/create_pg_role.sql`. The pure parts (event contracts, the
+profile validator and hash, the snapshot functions) are tested
+offline; the store and jobs are tested against a throwaway PostgreSQL
+via `SCREENER_TEST_PG_DSN` (331 passed / 33 skipped when set; they
+skip otherwise). Ran live on the real macOS Mode C install: the
+daemon came up on 8705 and `finndaemon check` passed (`Screener has
+no active profile`, as expected); with no profile set it made no
+ideas.
 
 Siblings (own repos, same conventions): DataFeeder (8703), NewsFeeder (8701), EventHub (8704), Registrar-Hub (8707), Desk (8706), under `~/FinnancialDaemon/`.
 
