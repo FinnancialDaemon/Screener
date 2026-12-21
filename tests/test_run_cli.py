@@ -78,7 +78,8 @@ def test_run_uses_newsfeeder_when_both_news_settings_are_set(tmp_path):
 def test_run_without_news_settings_makes_no_news_call_and_a_bad_news_token_warns_and_runs_basic(tmp_path):
     with Env(tmp_path) as e:
         configure(e)
-        assert go(e, "run", "--dry-run") == 0 and not any("warning" in x for x in e.out)
+        # D70: only the stale-day warning is allowed here; no news warning without news settings
+        assert go(e, "run", "--dry-run") == 0 and not any("warning" in x and "most recent day" not in x for x in e.out)
         e.store.settings.update({"newsfeeder.url": "http://127.0.0.1:9", "newsfeeder.token_file": str(e.tmp / "missing")})
         e.out.clear()
         assert go(e, "run") == 0 and any("newsfeeder" in x and "warning" in x for x in e.out)

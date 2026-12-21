@@ -4,6 +4,7 @@ import threading
 import urllib.error
 import urllib.request
 from datetime import timedelta
+from decimal import Decimal
 
 import pytest
 
@@ -79,6 +80,46 @@ def test_ideas_paging_filters_validation(env):
     r = get(app, "/v1/ideas?foo=1", read)
     assert r.status == 422 and r.body["code"] == "unknown_parameter"
     assert get(app, "/v1/ideas?since=2026-12-01T00:00:00Z&as_of=2026-12-04&horizon=SWING&ticker=aaa", read).status == 200
+
+
+def test_ideas_status_filter_embedded_grade(env):
+    app, svc, repo, data, read, req, clock = env
+    iid = data.ideas_rows[0]["idea_id"]
+    # all: every idea; grade embedded on the first (graded) idea only
+    r = get(app, "/v1/ideas?status=all", read)
+    assert r.status == 200 and len(r.body["ideas"]) == 5
+    assert r.body["ideas"][0]["idea_id"] == iid
+    g = r.body["ideas"][0]["grade"]
+    assert g is not None and set(g) == set(api.GRADE_KEYS)
+    assert g["horizon_days"] == 5 and g["excess_pct"] == Decimal("0.7500")
+    for idea in r.body["ideas"][1:]:
+        assert idea["grade"] is None
+    # SUMMARY_KEYS kept, grade added; envelope intact
+    assert set(r.body["ideas"][0]) == set(api.SUMMARY_KEYS) | {"grade"}
+    assert set(r.body) == {"ideas", "next_after", "as_of", "provider", "quality", "status"}
+    assert r.body["provider"] == "screener"
+    # graded: only ideas that have a grade
+    r = get(app, "/v1/ideas?status=graded", read)
+    assert len(r.body["ideas"]) == 1 and r.body["ideas"][0]["idea_id"] == iid
+    assert r.body["ideas"][0]["grade"] is not None
+    # ungraded: ideas without a grade, grade null
+    r = get(app, "/v1/ideas?status=ungraded", read)
+    assert len(r.body["ideas"]) == 4
+    assert all(idea["grade"] is None for idea in r.body["ideas"])
+    assert {idea["idea_id"] for idea in r.body["ideas"]} == {i["idea_id"] for i in data.ideas_rows[1:]}
+    # newest grade wins (by graded_at, then seq)
+    data.grade_rows.append({**data.grade_rows[0], "seq": 2, "horizon_days": 10,
+                            "excess_pct": Decimal("1.2500"),
+                            "graded_at": T0 + timedelta(seconds=1)})
+    r = get(app, "/v1/ideas?status=graded", read)
+    assert len(r.body["ideas"]) == 1
+    assert r.body["ideas"][0]["grade"]["horizon_days"] == 10
+    assert r.body["ideas"][0]["grade"]["excess_pct"] == Decimal("1.2500")
+    # validation
+    r = get(app, "/v1/ideas?status=bogus", read)
+    assert r.status == 422 and r.body["code"] == "invalid_field"
+    r = get(app, "/v1/ideas?status=all&foo=1", read)
+    assert r.status == 422 and r.body["code"] == "unknown_parameter"
 
 
 def test_idea_and_grades_routes(env):

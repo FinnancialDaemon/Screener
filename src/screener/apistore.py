@@ -55,14 +55,27 @@ class PgReadStore:
                 "waiting_for": ({k: wait[k] for k in ("as_of", "symbols_with_bar", "universe_size")}
                                 if wait and wait["state"] == "waiting" else None)}
 
-    def ideas(self, *, since, as_of, horizon, ticker, limit, after):
+    def ideas(self, *, since, as_of, horizon, ticker, limit, after, status="all"):
         where, args = ["seq > %s"], [int(after or 0)]
         for cond, val in (("created_at >= %s", since), ("as_of = %s", as_of), ("horizon_class = %s", horizon), ("ticker = %s", ticker)):
             if val is not None:
                 where.append(cond)
                 args.append(val)
-        rows = self._all(f"SELECT {SUMMARY_COLS}, snapshot->>'quality' AS quality FROM ideas WHERE {' AND '.join(where)} "
-                         "ORDER BY seq LIMIT %s", (*args, limit + 1))
+        if status == "graded":
+            where.append("EXISTS (SELECT 1 FROM grades g WHERE g.idea_id = i.idea_id)")
+        elif status == "ungraded":
+            where.append("NOT EXISTS (SELECT 1 FROM grades g WHERE g.idea_id = i.idea_id)")
+        rows = self._all(f"SELECT {SUMMARY_COLS}, snapshot->>'quality' AS quality, "
+                         f"g.horizon_days, g.as_of_end, g.return_pct, g.benchmark_ticker, g.benchmark_return_pct, "
+                         f"g.excess_pct, g.mfe_pct, g.mae_pct, g.graded_at "
+                         f"FROM ideas i "
+                         f"LEFT JOIN LATERAL ("
+                         f"  SELECT horizon_days, as_of_end, return_pct, benchmark_ticker, benchmark_return_pct, "
+                         f"         excess_pct, mfe_pct, mae_pct, graded_at "
+                         f"  FROM grades WHERE idea_id = i.idea_id ORDER BY graded_at DESC, seq DESC LIMIT 1"
+                         f") g ON true "
+                         f"WHERE {' AND '.join(where)} "
+                         f"ORDER BY i.seq LIMIT %s", (*args, limit + 1))
         return _page(rows, limit)
 
     def idea(self, idea_id):

@@ -3,7 +3,7 @@ from contextlib import contextmanager
 from datetime import date, datetime, timezone
 from decimal import Decimal
 
-from screener.api import ApiContext, Session
+from screener.api import ApiContext, Session, GRADE_KEYS
 from screener.auth import TokenService
 
 
@@ -85,9 +85,25 @@ class MemData:
         rows = rows[:limit]
         return rows, (str(rows[-1]["seq"]) if more else None)
 
-    def ideas(self, *, since, as_of, horizon, ticker, limit, after):
-        rows = [r for r in self.ideas_rows if (not ticker or r["ticker"] == ticker) and (not horizon or r["horizon_class"] == horizon)
+    def ideas(self, *, since, as_of, horizon, ticker, limit, after, status="all"):
+        rows = [dict(r) for r in self.ideas_rows
+                if (not ticker or r["ticker"] == ticker) and (not horizon or r["horizon_class"] == horizon)
                 and (not as_of or r["as_of"] == as_of) and (not since or r["created_at"] >= since)]
+        if status != "all":
+            graded = {g["idea_id"] for g in self.grade_rows}
+            rows = [r for r in rows if (r["idea_id"] in graded) == (status == "graded")]
+        by_idea = {}
+        for g in self.grade_rows:
+            by_idea.setdefault(g["idea_id"], []).append(g)
+        for r in rows:
+            gs = by_idea.get(r["idea_id"], [])
+            if gs:
+                newest = max(gs, key=lambda x: (x["graded_at"], x["seq"]))
+                for k in GRADE_KEYS:
+                    r[k] = newest[k]
+            else:
+                for k in GRADE_KEYS:
+                    r[k] = None
         return self._page(rows, limit, after)
 
     def idea(self, i): return next((r for r in self.ideas_rows if r["idea_id"] == i), None)

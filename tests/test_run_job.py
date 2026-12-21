@@ -35,14 +35,32 @@ def test_benchmark_bar_missing_waits_even_when_universe_complete(tmp_path):
         assert e.store.marks[D]["state"] == "waiting" and e.store.ideas == []
 
 
-def test_not_before_ny_blocks_a_provisional_bar(tmp_path):
+def test_not_before_ny_warns_but_never_blocks(tmp_path):           # D70: advisory, not a gate
     at = datetime(2026, 12, 1, 20, 0, tzinfo=timezone.utc)          # 15:00 New York on D itself
     with Env(tmp_path, clock_at=at) as e:
-        assert e.run() == 3 and "not before 17:00" in e.text()
-        assert e.store.marks[D]["state"] == "waiting" and e.store.runs == []
-        assert not any("symbols" in q for p, q in e.feed.requests if p == "/v1/bars")    # no completeness read
+        assert e.run() == 0 and "may be provisional" in e.text()
+        assert e.store.marks[D]["state"] == "closed" and e.store.runs[0]["complete"]
+        # the D bars are ingested at 22:30Z, after this run's asof: point-in-time hides them
+        assert all(s["reason"] == "no_bar_for_day" for s in e.store.runs[0]["skipped"])
         e.clock.set(datetime(2026, 12, 1, 22, 30, tzinfo=timezone.utc))      # 17:30 New York
-        assert e.run() == 0 and e.store.marks[D]["state"] == "closed"
+        assert e.run() == 0 and "already done" in e.text()
+
+
+def test_stale_day_weekend_warns_and_screens(tmp_path):             # D70: no market-clock gate
+    at = datetime(2026, 12, 6, 15, 0, tzinfo=timezone.utc)          # a Sunday; bars end on D
+    with Env(tmp_path, clock_at=at) as e:
+        assert e.run() == 0
+        assert f"today 2026-12-06 has no SPY bar" in e.text() and "most recent day 2026-12-01" in e.text()
+        assert e.store.marks[D]["state"] == "closed" and len(e.store.ideas) == 3
+
+
+def test_stale_day_already_done_warns_and_noops(tmp_path):
+    at = datetime(2026, 12, 6, 15, 0, tzinfo=timezone.utc)          # a Sunday
+    with Env(tmp_path, clock_at=at) as e:
+        assert e.run() == 0
+        n = len(e.store.runs)
+        assert e.run() == 0 and "already done" in e.text()
+        assert "today 2026-12-06 has no SPY bar" in e.text() and len(e.store.runs) == n
 
 
 def test_eod_closed_published_once_across_two_runs(tmp_path):

@@ -233,6 +233,16 @@ def _pick(row, keys):
     return {k: row[k] for k in keys}
 
 
+def _idea_summary(row):
+    """One idea summary: the SUMMARY_KEYS fields plus its newest grade (null when ungraded)."""
+    summary = _pick(row, SUMMARY_KEYS)
+    if any(row.get(k) is not None for k in GRADE_KEYS):
+        summary["grade"] = _pick(row, GRADE_KEYS)
+    else:
+        summary["grade"] = None
+    return summary
+
+
 def _worst(qualities):
     return max(qualities, key=lambda q: QUALITY_RANK.get(q, 3), default="n/a")
 
@@ -355,14 +365,18 @@ class ScreenerApp:
         return {"version": __version__, **h, "_status": "ready" if h["active_profile"] else "no_active_profile"}
 
     def _h_ideas(self, params, query, body, session, info):
-        _unknown(query, {"since", "as_of", "horizon", "ticker", "limit", "after"})
+        _unknown(query, {"since", "as_of", "horizon", "ticker", "limit", "after",
+                         "status"})
         horizon = query.get("horizon")
         if horizon is not None and horizon not in ("SWING", "LONG_TERM"):
             _fail(422, "invalid_field", "horizon must be SWING or LONG_TERM")
+        status = query.get("status", "all")
+        if status not in ("all", "graded", "ungraded"):
+            _fail(422, "invalid_field", "status must be all, graded or ungraded")
         rows, nxt = session.data.ideas(since=_instant(query, "since"), as_of=_day(query, "as_of"), horizon=horizon,
                                        ticker=_ticker(query["ticker"]) if "ticker" in query else None,
-                                       limit=_limit(query), after=_after(query))
-        return {"ideas": [_pick(r, SUMMARY_KEYS) for r in rows], "next_after": nxt,
+                                       limit=_limit(query), after=_after(query), status=status)
+        return {"ideas": [_idea_summary(r) for r in rows], "next_after": nxt,
                 "_quality": _worst([r.get("quality") or "n/a" for r in rows]), "_status": self._profile_status(session)}
 
     def _h_idea(self, params, query, body, session, info):

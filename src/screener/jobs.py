@@ -1,5 +1,9 @@
 """`screener run`: end-of-day decision, then screen (screener.md 7.1 and 7.2). Deterministic, no model.
 
+D is always the most recent benchmark-bar day, whatever the wall clock (D70, 2026-12-20): no market-hours gate.
+A stale D (weekend/holiday) or a run before the profile's `not_before_ny` prints a warning; only the
+completeness threshold can still hold the day open.
+
 Point-in-time: every screening read carries `end=D` and `asof=T0` (the run's start instant, stored in `runs.bars_as_of` and in
 every snapshot). Atomic: any unreadable input records the run `complete=false` with a fixed error code and publishes
 nothing; ideas and their events are written in one transaction. Exit codes: 0 done or already done, 1 failed,
@@ -276,6 +280,12 @@ def _steps(r, feeder, hub, out, cap, override, allow_reprofile=False, news=None)
             if stale:
                 store.mark_missed(stale, clock.now())
     r.guess = D
+    if D < today:                       # D70: no market clock gate; say when the data is stale
+        out(f"warning: today {today} has no {bench} bar (weekend/holiday or no data yet); "
+            f"using most recent day {D}")
+    nb = body["eod"]["not_before_ny"]
+    if D == today and T0.astimezone(NY).strftime("%H:%M") < nb:
+        out(f"warning: before not_before_ny {nb} New York; the {D} bar may be provisional")
     mark = store.eod_mark(D)
     closed = mark is not None and mark["state"] == "closed"
     if closed and store.has_complete_run("screen", P.hash, D):
@@ -288,12 +298,6 @@ def _steps(r, feeder, hub, out, cap, override, allow_reprofile=False, news=None)
 
     # 2. completeness
     if not closed:
-        nb = body["eod"]["not_before_ny"]
-        if D == today and T0.astimezone(NY).strftime("%H:%M") < nb:
-            if not dry:
-                store.set_eod_waiting(D, 0, len(universe), clock.now())
-            out(f"{D}: waiting (not before {nb} New York)")
-            return EXIT_UNAVAILABLE
         have = 0
         for sym, rows in feeder.bars(universe, start=D.isoformat(), end=D.isoformat()).items():
             have += _has_day(rows, D)

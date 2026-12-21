@@ -12,7 +12,7 @@ from decimal import ROUND_HALF_EVEN, Decimal
 
 from . import events
 from .errors import EXIT_FAILED, EXIT_OK, EXIT_UNAVAILABLE, FeederNotFound
-from .jobs import HORIZON, _day, _drain, _list, _Run, _Stop, guarded, locked
+from .jobs import HORIZON, NY, _day, _drain, _list, _Run, _Stop, guarded, locked
 
 PIPELINE = {v: k for k, v in HORIZON.items()}        # SWING -> swing, LONG_TERM -> longterm
 Q4 = Decimal("0.0001")
@@ -68,6 +68,10 @@ def _steps(r, feeder, hub, out, cap) -> int:
         return EXIT_UNAVAILABLE
     today = date.fromisoformat(_day(recent[-1]))
     r.guess = today
+    real_today = clock.now().astimezone(NY).date()
+    if today < real_today:              # D70: warn when the newest data is from an earlier day
+        out(f"warning: today {real_today} has no {bench} bar (weekend/holiday or no data yet); "
+            f"grading against most recent day {today}")
     if store.has_complete_run("grade", P.hash, today):
         out(f"{today}: already done")
         return EXIT_OK
