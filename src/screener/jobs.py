@@ -28,7 +28,7 @@ EARNINGS_DAYS = 40                    # calendar window ahead of D (spec W = 40,
 EARNINGS_LIMIT = 5000
 RECENT_BARS = 30                      # newest benchmark bars read to find D
 _RANK = {"n/a": 0, "official": 0, "delayed": 1, "unofficial": 2}
-HORIZON = {"swing": "SWING", "longterm": "LONG_TERM"}
+HORIZON = {"swing": "SWING", "longterm": "LONG_TERM", "day": "DAY/SHORT"}
 
 
 class _Stop(Exception):

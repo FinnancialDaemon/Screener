@@ -122,6 +122,25 @@ def test_ranges_and_formats():
             pf.validate(p, BENCH)
 
 
+def day_pipeline():
+    return {"enabled": True, "universe_list": "universe", "horizons": [1, 2, 3], "strategies": [{
+        "name": "open_gap", "asset_class": "STOCK", "direction": "long",
+        "filters": [{"field": "avg_dollar_volume", "op": ">=", "value": "1000000"}],
+        "rank_by": {"field": "rel_volume", "order": "desc"}, "max_ideas": 3}]}
+
+
+def test_day_pipeline_horizon_cap_is_three():
+    p = good()
+    p["pipelines"]["day"] = day_pipeline()
+    pf.validate(p, BENCH)            # [1,2,3] within the day cap of 3: ok
+    p = good()
+    pipe = day_pipeline()
+    pipe["horizons"] = [1, 2, 4]
+    p["pipelines"]["day"] = pipe
+    with pytest.raises(ProfileError, match="out of range"):
+        pf.validate(p, BENCH)        # 4 exceeds the day cap of 3: rejected
+
+
 def test_hash_is_stable_across_key_order_and_matches_the_radar_function():
     p = good()
     shuffled = json.loads(json.dumps(p), object_pairs_hook=lambda kv: dict(reversed(kv)))

@@ -229,3 +229,28 @@ def test_idea_of_a_pipeline_the_profile_no_longer_has_is_skipped_not_a_crash(tmp
         assert [g["idea_id"] for g in e.store.grades] == ["i_0000000000000001"]
         assert e.store.runs[-1]["complete"] and e.store.runs[-1]["skipped"] == [
             {"idea_id": "i_0000000000000002", "horizon_days": None, "reason": "no_horizons"}]
+
+
+def test_end_session_day_short_is_the_hth_session_after_as_of():
+    from screener.grade import end_session
+    idea = {"horizon_class": "DAY/SHORT", "as_of": date(2026, 12, 1)}
+    sessions = [date(2026, 12, d) for d in (2, 3, 4, 7, 8, 9)]
+    assert end_session(idea, 1, sessions) == date(2026, 12, 2)
+    assert end_session(idea, 4, sessions) == date(2026, 12, 7)
+    assert end_session(idea, 7, sessions) is None            # not enough sessions: not due yet
+
+
+def test_day_short_grade_uses_end_session(tmp_path):
+    with mk(tmp_path) as e:
+        body = copy.deepcopy(e.profile.body)
+        body["pipelines"]["day"] = {"enabled": True, "universe_list": "universe",
+                                    "horizons": [1, 2], "strategies": []}
+        e.profile = ProfileRow(e.profile.name, e.profile.version, profile_hash(body), body,
+                               e.profile.created_at, True)
+        e.store.ideas = []
+        idea(e, horizon_class="DAY/SHORT", n=1)
+        e.clock.set(NOW)
+        assert go_grade(e) == 0
+        got = [(g["horizon_days"], g["as_of_end"]) for g in e.store.grades]
+        # DAY/SHORT: h-th benchmark session strictly after as_of (Dec 1)
+        assert got == [(1, date(2026, 12, 2)), (2, date(2026, 12, 3))]

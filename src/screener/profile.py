@@ -14,7 +14,8 @@ DEC_RE = re.compile(r"^-?[0-9]+(\.[0-9]+)?\Z")
 LIST_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}\Z")
 DATE_RE = re.compile(r"^[0-9]{4}-[0-9]{2}-[0-9]{2}\Z")
 SNAPSHOT_FIXED = {"ema_fast": 20, "ema_slow": 50, "atr_window": 15, "adv_window": 20, "relvol_window": 20}
-PIPELINES = {"swing": ("STOCK", 15), "longterm": ("ETF", None)}
+PIPELINES = {"swing": ("STOCK", 15), "longterm": ("ETF", None),
+              "day": ("STOCK", 3)}
 FIELDS = NUMERIC_FIELDS | BOOL_FIELDS
 
 

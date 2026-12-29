@@ -368,8 +368,9 @@ class ScreenerApp:
         _unknown(query, {"since", "as_of", "horizon", "ticker", "limit", "after",
                          "status"})
         horizon = query.get("horizon")
-        if horizon is not None and horizon not in ("SWING", "LONG_TERM"):
-            _fail(422, "invalid_field", "horizon must be SWING or LONG_TERM")
+        if horizon is not None and horizon not in ("DAY/SHORT", "SWING", "LONG_TERM"):
+            _fail(422, "invalid_field",
+                  "horizon must be DAY/SHORT, SWING or LONG_TERM")
         status = query.get("status", "all")
         if status not in ("all", "graded", "ungraded"):
             _fail(422, "invalid_field", "status must be all, graded or ungraded")

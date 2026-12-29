@@ -82,6 +82,14 @@ def test_ideas_paging_filters_validation(env):
     assert get(app, "/v1/ideas?since=2026-12-01T00:00:00Z&as_of=2026-12-04&horizon=SWING&ticker=aaa", read).status == 200
 
 
+def test_horizon_filter_day_short_accepted_day_rejected(env):
+    app, svc, repo, data, read, req, clock = env
+    # DAY/SHORT is a valid horizon_class; a bare DAY is not.
+    assert get(app, "/v1/ideas?horizon=DAY%2FSHORT", read).status == 200
+    assert get(app, "/v1/ideas?horizon=DAY", read).status == 422
+    assert get(app, "/v1/ideas?horizon=DAY%2FSHORT", read).body["ideas"] == []
+
+
 def test_ideas_status_filter_embedded_grade(env):
     app, svc, repo, data, read, req, clock = env
     iid = data.ideas_rows[0]["idea_id"]

@@ -61,7 +61,7 @@ CREATE TABLE IF NOT EXISTS ideas (
   as_of           date         NOT NULL,
   ticker          text         NOT NULL,
   asset_class     text         NOT NULL CHECK (asset_class IN ('STOCK','ETF')),
-  horizon_class   text         NOT NULL CHECK (horizon_class IN ('SWING','LONG_TERM')),
+  horizon_class   text         NOT NULL CHECK (horizon_class IN ('SWING','LONG_TERM','DAY/SHORT')),
   strategy        text         NOT NULL,
   profile_hash    char(64)     NOT NULL REFERENCES profiles(hash),
   reference_price numeric(18,6) NOT NULL,

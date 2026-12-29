@@ -30,7 +30,7 @@ def excess_bp(excess_pct: Decimal) -> int:
 
 def end_session(idea: dict, horizon: int, sessions: list[date]) -> date | None:
     """SWING: the h-th benchmark session strictly after as_of. LONG_TERM: first session on or after as_of + h days. None: not due."""
-    if idea["horizon_class"] == "SWING":
+    if idea["horizon_class"] in ("SWING", "DAY/SHORT"):
         after = [d for d in sessions if d > idea["as_of"]]
         return after[horizon - 1] if len(after) >= horizon else None
     target = idea["as_of"] + timedelta(days=horizon)
